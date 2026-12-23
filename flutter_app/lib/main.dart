@@ -1,3 +1,4 @@
+import 'psarc.dart';
 import 'browser_page.dart';
 import 'ps3_pkg.dart';
 import 'dart:convert';
@@ -102,6 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _pickedName;
   String? _pickedPath;
   bool _isDebugPkg = false;
+  bool _isPsarc = false;
   bool _extracting = false;
   String _extractStatus = '';
   bool _checking = false;
@@ -210,13 +212,14 @@ class _HomeScreenState extends State<HomeScreen> {
         _parseSfo(header, out);
       }
       _parseFields(header, matched.fields, out);
-      out['Porting Note'] = matched.note;
+      out.putIfAbsent('Porting Note', () => matched!.note);
     }
 
     setState(() {
       _pickedName = name;
       _pickedPath = file.path;
       _isDebugPkg = Ps3Pkg.isDebugPkg(header);
+      _isPsarc = PsarcArchive.isPsarc(header);
       _extractStatus = '';
       _lastResult = out;
       _tab = 0;
@@ -367,6 +370,39 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+
+  Future<void> _extractCurrentPsarc() async {
+    final path = _pickedPath;
+    if (path == null) {
+      setState(() => _extractStatus = 'Cannot access file path directly from this picker.');
+      return;
+    }
+    setState(() {
+      _extracting = true;
+      _extractStatus = 'Extracting PSARC archive...';
+    });
+    try {
+      final root = await _extractedRoot();
+      final base = (_pickedName ?? 'archive').replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final outDir = Directory('${root.path}/$base');
+      final count = await PsarcArchive.extract(
+        psarcPath: path,
+        outputDir: outDir,
+        onProgress: (done, total, label) {
+          if (mounted) {
+            setState(() => _extractStatus = 'Extracting ($done/$total): $label');
+          }
+        },
+      );
+      setState(() => _extractStatus = 'Done! Extracted $count file(s).');
+      await _openBrowser(dir: outDir, title: base);
+    } catch (e) {
+      setState(() => _extractStatus = 'PSARC extract failed: $e');
+    } finally {
+      if (mounted) setState(() => _extracting = false);
+    }
+  }
+
   Future<void> _extractCurrentPkg() async {
     final path = _pickedPath;
     if (path == null) {
@@ -460,6 +496,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         label: const Text('Browse Files'),
                       ),
                     ),
+                    if (_isPsarc) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _extracting ? null : _extractCurrentPsarc,
+                          icon: _extracting
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.folder_zip_rounded, size: 18),
+                          label: Text(_extracting ? 'Working...' : 'Extract PSARC'),
+                        ),
+                      ),
+                    ],
                     if (_isDebugPkg) ...[
                       const SizedBox(width: 8),
                       Expanded(

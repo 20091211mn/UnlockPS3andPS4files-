@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import 'preview_page.dart';
+
 class PackageBrowserPage extends StatefulWidget {
   final Directory rootDir;
   final String title;
@@ -67,6 +69,73 @@ class _PackageBrowserPageState extends State<PackageBrowserPage> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
+  IconData _iconForFile(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif') ||
+        lower.endsWith('.bmp')) {
+      return Icons.image_rounded;
+    }
+    if (lower.endsWith('.txt') ||
+        lower.endsWith('.xml') ||
+        lower.endsWith('.json') ||
+        lower.endsWith('.ini') ||
+        lower.endsWith('.cfg')) {
+      return Icons.description_rounded;
+    }
+    return Icons.insert_drive_file_rounded;
+  }
+
+  Future<void> _createFolder() async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Folder'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Folder name'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    final clean = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    await Directory('${_currentDir.path}/$clean').create(recursive: true);
+    await _loadDir();
+  }
+
+  Future<void> _deleteEntity(FileSystemEntity entity) async {
+    final name = _nameOf(entity);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete $name?'),
+        content: const Text('This removes it from the in-app folder.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await entity.delete(recursive: true);
+    await _loadDir();
+  }
+
   Future<void> _exportFile(File file) async {
     final fileName = _nameOf(file);
     try {
@@ -98,6 +167,12 @@ class _PackageBrowserPageState extends State<PackageBrowserPage> {
         title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
+            tooltip: 'New Folder',
+            icon: const Icon(Icons.create_new_folder_rounded),
+            onPressed: _createFolder,
+          ),
+          IconButton(
+            tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _loadDir,
           ),
@@ -135,7 +210,7 @@ class _PackageBrowserPageState extends State<PackageBrowserPage> {
                 : _entries.isEmpty
                     ? Center(
                         child: Text(
-                          'No extracted files here yet.',
+                          'Empty folder. Extract a Debug PKG or PSARC archive.',
                           style: TextStyle(color: Colors.blueGrey.shade200),
                         ),
                       )
@@ -153,7 +228,10 @@ class _PackageBrowserPageState extends State<PackageBrowserPage> {
                                     color: Color(0xFFF59E0B)),
                                 title: Text(name),
                                 subtitle: const Text('Folder', style: TextStyle(fontSize: 12)),
-                                trailing: const Icon(Icons.chevron_right_rounded),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                                  onPressed: () => _deleteEntity(entity),
+                                ),
                                 onTap: () {
                                   _currentDir = entity;
                                   _loadDir();
@@ -166,14 +244,31 @@ class _PackageBrowserPageState extends State<PackageBrowserPage> {
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
                             child: ListTile(
-                              leading: const Icon(Icons.insert_drive_file_rounded,
-                                  color: Color(0xFF38BDF8)),
+                              leading: Icon(_iconForFile(name), color: const Color(0xFF38BDF8)),
                               title: Text(name, overflow: TextOverflow.ellipsis),
-                              subtitle: Text(_fmt(size), style: const TextStyle(fontSize: 12)),
-                              trailing: FilledButton.tonalIcon(
-                                onPressed: () => _exportFile(file),
-                                icon: const Icon(Icons.save_alt_rounded, size: 18),
-                                label: const Text('Save'),
+                              subtitle: Text(
+                                '${_fmt(size)}  •  Tap to preview',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => FilePreviewPage(file: file),
+                                ),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Save to phone',
+                                    icon: const Icon(Icons.save_alt_rounded, size: 20),
+                                    onPressed: () => _exportFile(file),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete',
+                                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                                    onPressed: () => _deleteEntity(entity),
+                                  ),
+                                ],
                               ),
                             ),
                           );
