@@ -1,0 +1,23 @@
+name: Update rules manifest
+
+on:
+  push:
+    branches: [main]
+    paths: ["rules/format_rules.json"]
+
+permissions:
+  contents: write
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 rules/build_manifest.py
+      - name: Commit manifest
+        run: |
+          git diff --quiet rules/rules_manifest.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update rules manifest" rules/rules_manifest.json
+          git push

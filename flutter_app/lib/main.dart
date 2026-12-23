@@ -61,6 +61,7 @@ class FormatRule {
   final String magicHex;
   final String parser;
   final String note;
+  final List<Map<String, dynamic>> fields;
 
   FormatRule({
     required this.id,
@@ -69,6 +70,7 @@ class FormatRule {
     required this.magicHex,
     required this.parser,
     required this.note,
+    this.fields = const [],
   });
 
   factory FormatRule.fromJson(Map<String, dynamic> j) => FormatRule(
@@ -78,6 +80,7 @@ class FormatRule {
         magicHex: (j['magic_hex'] ?? '').toString().toUpperCase(),
         parser: j['parser'] ?? 'header',
         note: j['note'] ?? '',
+        fields: ((j['fields'] ?? []) as List).cast<Map<String, dynamic>>(),
       );
 }
 
@@ -101,7 +104,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _loadRules();
+    _loadRules().then((_) => _checkUpdates());
   }
 
   Future<File> _rulesFile() async {
@@ -111,9 +114,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadRules() async {
     String raw = kDefaultRulesJson;
-    final f = await _rulesFile();
-    if (await f.exists()) {
-      raw = await f.readAsString();
+    try {
+      final f = await _rulesFile();
+      if (await f.exists()) {
+        _applyRulesJson(await f.readAsString());
+        return;
+      }
+    } catch (_) {
+      // damaged download: fall back to the built-in rules
     }
     _applyRulesJson(raw);
   }
@@ -193,6 +201,7 @@ class _HomeScreenState extends State<HomeScreen> {
       } else if (matched.parser == 'sfo' && header.length >= 20) {
         _parseSfo(header, out);
       }
+      _parseFields(header, matched.fields, out);
       out['Porting Note'] = matched.note;
     }
 
@@ -201,6 +210,32 @@ class _HomeScreenState extends State<HomeScreen> {
       _lastResult = out;
       _tab = 0;
     });
+  }
+
+  // Fields come from the JSON add-on: {"label","offset","length","type"}.
+  void _parseFields(Uint8List h, List<Map<String, dynamic>> fields, Map<String, String> out) {
+    for (final f in fields) {
+      try {
+        final off = f['offset'] as int;
+        final len = f['length'] as int;
+        if (off < 0 || len <= 0 || len > 256 || off + len > h.length) continue;
+        final bytes = h.sublist(off, off + len);
+        String hex(Iterable<int> b) =>
+            b.map((x) => x.toRadixString(16).padLeft(2, '0')).join().toUpperCase();
+        final String value;
+        switch (f['type']) {
+          case 'ascii':
+            value = ascii.decode(bytes, allowInvalid: true).split('\u0000').first;
+          case 'uint_be':
+            value = BigInt.parse(hex(bytes), radix: 16).toString();
+          case 'uint_le':
+            value = BigInt.parse(hex(bytes.reversed), radix: 16).toString();
+          default:
+            value = hex(bytes);
+        }
+        out[f['label'] as String] = value;
+      } catch (_) {}
+    }
   }
 
   void _parseElf(Uint8List h, Map<String, String> out) {
@@ -260,7 +295,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mResp.statusCode != 200) {
         setState(() {
           _updateStatus =
-              'HTTP ${mResp.statusCode}: Make rules public or publish a public rules repo to update without a token.';
+              'Update check failed (HTTP ${mResp.statusCode}).';
         });
         return;
       }
@@ -292,8 +327,8 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
+      _applyRulesJson(utf8.decode(rResp.bodyBytes)); // validate before saving
       await f.writeAsBytes(rResp.bodyBytes);
-      _applyRulesJson(utf8.decode(rResp.bodyBytes));
       final kb = ((manifest['size'] ?? rResp.bodyBytes.length) / 1024).toStringAsFixed(2);
       setState(() {
         _updateStatus = 'Updated to v${manifest['version']} ($kb KB). No APK reinstall needed.';

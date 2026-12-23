@@ -9,6 +9,10 @@ on:
       - "flutter_app/**"
       - ".github/workflows/build_flutter_apk.yml"
 
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,11 +35,22 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('flutter_app/pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Generate Android wrapper & build release APK
         run: |
           flutter create . --platforms=android --org org.psporting --project-name unlock_ps_files
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+          grep -q android.permission.INTERNET android/app/src/main/AndroidManifest.xml
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --target-platform android-arm64
 
       - name: Upload Flutter APK artifact
         uses: actions/upload-artifact@v4
