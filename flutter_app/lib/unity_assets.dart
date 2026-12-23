@@ -1,20 +1,47 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 class UnityObjectEntry {
   final int pathId;
-  final int offset; // absolute file offset
+  final int offset;
   final int byteSize;
   final int classId;
+  String name;
 
   UnityObjectEntry({
     required this.pathId,
     required this.offset,
     required this.byteSize,
     required this.classId,
+    this.name = '',
   });
 
   String get typeName => UnityAssetsParser.classNames[classId] ?? 'Class_$classId';
+
+  String get displayName => name.isNotEmpty ? name : '${typeName}_$pathId';
+
+  String get arabicType => UnityAssetsParser.arabicLabels[classId] ?? typeName;
+
+  String get suggestedExt {
+    switch (classId) {
+      case 49:
+        return '.txt';
+      case 48:
+        return '.shader';
+      case 43:
+        return '.mesh.bin';
+      case 28:
+      case 213:
+        return '.tex.bin';
+      case 83:
+        return '.audio.bin';
+      case 128:
+        return '.font.bin';
+      default:
+        return '.bin';
+    }
+  }
 }
 
 class UnityAssetsInfo {
@@ -88,12 +115,39 @@ class UnityAssetsParser {
     224: 'RectTransform',
   };
 
+  static const Map<int, String> arabicLabels = {
+    1: 'كائن (GameObject)',
+    21: 'خامة (Material)',
+    28: 'صورة (Texture2D)',
+    43: 'مجسم 3D (Mesh)',
+    48: 'شيدر (Shader)',
+    49: 'ملف نصي (TextAsset)',
+    74: 'حركة (Animation)',
+    83: 'صوت (AudioClip)',
+    114: 'سكربت (MonoBehaviour)',
+    115: 'كود (MonoScript)',
+    128: 'خط (Font)',
+    213: 'صورة واجهة (Sprite)',
+  };
+
+  static const Set<int> _namedClasses = {
+    21, 28, 43, 48, 49, 74, 83, 90, 91, 115, 128, 142, 213,
+  };
+
   static bool isAssetsFileName(String name) {
     final low = name.toLowerCase();
     return low.endsWith('.assets') ||
         low.startsWith('level') ||
         low.startsWith('sharedassets') ||
         low == 'globalgamemanagers';
+  }
+
+  static bool _isPrintableAscii(Uint8List bytes) {
+    if (bytes.isEmpty) return false;
+    for (final b in bytes) {
+      if (b < 32 || b > 126) return false;
+    }
+    return true;
   }
 
   static Future<UnityAssetsInfo> parse(String path) async {
@@ -154,13 +208,13 @@ class UnityAssetsParser {
         pos += 4;
         typeClassIds.add(cid);
 
-        if (version >= 16 && pos < meta.length) pos += 1; // isStrippedType
-        if (version >= 17 && pos + 2 <= meta.length) pos += 2; // scriptTypeIndex
+        if (version >= 16 && pos < meta.length) pos += 1;
+        if (version >= 17 && pos + 2 <= meta.length) pos += 2;
         if (version >= 13) {
           if ((version < 16 && cid < 0) || (version >= 16 && cid == 114)) {
-            pos += 16; // scriptID
+            pos += 16;
           }
-          pos += 16; // oldTypeHash
+          pos += 16;
         }
         if (enableTypeTree) {
           if (version >= 12 || version == 10) {
@@ -202,10 +256,10 @@ class UnityAssetsParser {
           classId = mbd.getUint16(pos, endian);
           pos += 2;
           if (version >= 11 && version < 17 && pos + 2 <= meta.length) {
-            pos += 2; // isDestroyed
+            pos += 2;
           }
           if (version >= 15 && version < 17 && pos + 1 <= meta.length) {
-            pos += 1; // stripped
+            pos += 1;
           }
         }
 
@@ -215,6 +269,23 @@ class UnityAssetsParser {
           byteSize: byteSize,
           classId: classId,
         ));
+      }
+
+      // Read real m_Name for named Unity assets (fast prefix read)
+      for (final o in objects) {
+        if (!_namedClasses.contains(o.classId) || o.byteSize < 5) continue;
+        try {
+          await raf.setPosition(o.offset);
+          final lenBytes = await raf.read(4);
+          if (lenBytes.length < 4) continue;
+          final nLen = ByteData.sublistView(lenBytes).getUint32(0, endian);
+          if (nLen >= 1 && nLen <= 128 && nLen + 4 <= o.byteSize) {
+            final nameBytes = await raf.read(nLen);
+            if (_isPrintableAscii(nameBytes)) {
+              o.name = utf8.decode(nameBytes, allowMalformed: true).trim();
+            }
+          }
+        } catch (_) {}
       }
 
       return UnityAssetsInfo(
