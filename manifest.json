@@ -1,0 +1,9 @@
+{
+  "plugins": {
+    "plugins/sfo_reader.py": {
+      "version": "1.0.0",
+      "size": 1164,
+      "sha256": "8ca387a2fe223fb80e354a0a847b8c066a97603800f7b28ce4182641ff4425c2"
+    }
+  }
+}
