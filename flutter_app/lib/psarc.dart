@@ -58,7 +58,7 @@ class PsarcArchive {
       final blockSize = bd.getUint32(24, Endian.big);
 
       final tocData = await raf.read(tocLength - 32);
-      final entries = >[];
+      final entries = <Map<String, int>>[];
 
       for (int i = 0; i < tocEntryCount; i++) {
         final off = i * tocEntrySize;
