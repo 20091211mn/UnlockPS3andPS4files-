@@ -9,9 +9,8 @@ on:
       - "flutter_app/**"
       - ".github/workflows/build_flutter_apk.yml"
 
-concurrency:
-  group: flutter-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -35,24 +34,59 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('flutter_app/pubspec.yaml') }}
-          restore-keys: gradle-${{ runner.os }}-
-
-      - name: Generate Android wrapper & build release APK
+      - name: Generate Android wrapper & patch manifest/updater
         run: |
           flutter create . --platforms=android --org org.psporting --project-name unlock_ps_files
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          grep -q android.permission.INTERNET android/app/src/main/AndroidManifest.xml
-          flutter pub get
-          flutter build apk --release --target-platform android-arm64
+          bash tool/patch_android.sh
 
-      - name: Upload Flutter APK artifact
+      - name: Restore signing key (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/upload-keystore.jks
+            echo "Signing key restored."
+          else
+            echo "No signing key secret found; using debug signing key."
+          fi
+
+      - name: Build release APK
+        run: |
+          flutter pub get
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name=1.0.${{ github.run_number }} \
+            --build-number=${{ github.run_number }} \
+            --dart-define=BUILD_NUMBER=${{ github.run_number }} \
+            --dart-define=REPO=${{ github.repository }}
+
+      - name: Generate update.json
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/app-release.apk"
+          cat << JSON > update.json
+          {
+            "build_number": ${{ github.run_number }},
+            "version": "1.0.${{ github.run_number }}",
+            "apk_url": "${APK_URL}",
+            "notes": "Latest automatic build from GitHub Actions"
+          }
+          JSON
+          cat update.json
+
+      - name: Publish GitHub Release & update.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          gh release create "$TAG" \
+            build/app/outputs/flutter-apk/app-release.apk \
+            update.json \
+            --title "Release $TAG" \
+            --notes "Automatic release build #${{ github.run_number }}" \
+            --latest
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: PS3-PS4-Porting-Lab-flutter-apk

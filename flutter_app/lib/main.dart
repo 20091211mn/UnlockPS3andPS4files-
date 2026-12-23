@@ -1,3 +1,4 @@
+import 'app_updater.dart';
 import 'psarc.dart';
 import 'browser_page.dart';
 import 'ps3_pkg.dart';
@@ -107,6 +108,11 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _extracting = false;
   String _extractStatus = '';
   bool _checking = false;
+  bool _checkingApk = false;
+  bool _downloadingApk = false;
+  double _apkProgress = 0;
+  String _apkStatus = 'Current build: #$kBuildNumber';
+  AppUpdateInfo? _availableApk;
   String _updateStatus = 'Using built-in rules. Tap below to check for JSON rule updates.';
 
   @override
@@ -295,6 +301,65 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     } catch (_) {}
+  }
+
+
+  Future<void> _checkApkUpdate() async {
+    setState(() {
+      _checkingApk = true;
+      _apkStatus = 'Checking latest GitHub Release...';
+    });
+    try {
+      final info = await AppUpdater.checkLatest();
+      if (info == null) {
+        setState(() => _apkStatus = 'No release info found.');
+        return;
+      }
+      if (info.isNewer) {
+        setState(() {
+          _availableApk = info;
+          _apkStatus = 'New version available: v${info.version} (build #${info.buildNumber})';
+        });
+      } else {
+        setState(() {
+          _availableApk = null;
+          _apkStatus = 'App is up to date (build #$kBuildNumber, latest #${info.buildNumber}).';
+        });
+      }
+    } catch (e) {
+      setState(() => _apkStatus = 'APK update check failed: $e');
+    } finally {
+      if (mounted) setState(() => _checkingApk = false);
+    }
+  }
+
+  Future<void> _installApkUpdate() async {
+    final info = _availableApk;
+    if (info == null) return;
+    setState(() {
+      _downloadingApk = true;
+      _apkProgress = 0;
+    });
+    try {
+      final res = await AppUpdater.downloadAndInstall(
+        apkUrl: info.apkUrl,
+        onProgress: (pct, label) {
+          if (mounted) {
+            setState(() {
+              _apkProgress = pct;
+              _apkStatus = label;
+            });
+          }
+        },
+      );
+      if (res == 'PERMISSION_REQUESTED') {
+        setState(() => _apkStatus = 'Allow install permission in Settings, then tap Install again.');
+      }
+    } catch (e) {
+      setState(() => _apkStatus = 'Install failed: $e');
+    } finally {
+      if (mounted) setState(() => _downloadingApk = false);
+    }
   }
 
   Future<void> _checkUpdates() async {
@@ -653,6 +718,49 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 14),
                 Text(_updateStatus,
                     style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('App Update (GitHub Releases)',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text('Installed build: #$kBuildNumber', style: const TextStyle(fontSize: 14)),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: (_checkingApk || _downloadingApk) ? null : _checkApkUpdate,
+                    icon: const Icon(Icons.system_update_rounded),
+                    label: Text(_checkingApk ? 'Checking...' : 'Check App Update (APK)'),
+                  ),
+                ),
+                if (_availableApk != null) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _downloadingApk ? null : _installApkUpdate,
+                      icon: const Icon(Icons.download_for_offline_rounded),
+                      label: Text(_downloadingApk
+                          ? 'Downloading...'
+                          : 'Download & Install v${_availableApk!.version}'),
+                    ),
+                  ),
+                ],
+                if (_downloadingApk) ...[
+                  const SizedBox(height: 10),
+                  LinearProgressIndicator(value: _apkProgress > 0 ? _apkProgress : null),
+                ],
+                const SizedBox(height: 12),
+                Text(_apkStatus, style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 13)),
               ],
             ),
           ),
