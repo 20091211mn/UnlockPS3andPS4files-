@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "rules": [
     {
       "id": "param_sfo",
@@ -72,6 +72,14 @@
       "magic_hex": "44445320",
       "parser": "header",
       "note": "DirectDraw Surface texture, compatible with conversion pipelines."
+    },
+    {
+      "id": "ps3_gtf",
+      "name": "GTF Texture",
+      "platform": "PS3",
+      "magic_hex": "02000000",
+      "parser": "header",
+      "note": "PS3 RSX GPU texture format (test rule added via OTA update)."
     }
   ]
 }
