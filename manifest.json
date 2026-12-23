@@ -1,5 +1,10 @@
 {
   "plugins": {
+    "plugins/header_inspector.py": {
+      "version": "1.0.0",
+      "size": 2480,
+      "sha256": "e94221250088fd19ef50f45eeae816ab69d66dab11fdf3280fca26002842668b"
+    },
     "plugins/sfo_reader.py": {
       "version": "1.0.0",
       "size": 1164,
