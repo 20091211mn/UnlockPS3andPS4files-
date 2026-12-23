@@ -16,7 +16,6 @@ def sha256_file(path):
     return h.hexdigest()
 
 def fetch_remote_file(rel_path):
-    # Fetches directly via gh CLI (works securely with private repos)
     endpoint = f"repos/{REPO}/contents/{rel_path}?ref={BRANCH}"
     proc = subprocess.run(
         ["gh", "api", "-H", "Accept: application/vnd.github.raw", endpoint],
@@ -32,7 +31,7 @@ def update_plugins():
         remote_raw = fetch_remote_file("manifest.json")
         remote = json.loads(remote_raw.decode("utf-8"))
     except Exception as e:
-        print(f"[Updater] تعذر فحص التحديثات (سيستمر العمل محليًا): {e}")
+        print(f"[Updater] Failed to check updates (offline mode): {e}")
         return
 
     updated = 0
@@ -42,10 +41,11 @@ def update_plugins():
         local_hash = sha256_file(local_path) if os.path.exists(local_path) else ""
 
         if local_hash != expected_hash:
-            print(f"[Updater] تحديث الإضافة فقط: {rel_path} (v{meta.get('version', '?')})")
+            size_kb = round(meta.get("size", 0) / 1024, 2)
+            print(f"[Updater] Updating {rel_path} v{meta.get('version', '?')} ({size_kb} KB)...")
             content = fetch_remote_file(rel_path)
             if hashlib.sha256(content).hexdigest() != expected_hash:
-                print(f"[Updater] تحذير: فشل التحقق من سلامة {rel_path}، تم التخطي.")
+                print(f"[Updater] Hash mismatch for {rel_path}, skipped.")
                 continue
             os.makedirs(os.path.dirname(local_path), exist_ok=True)
             with open(local_path, "wb") as f:
@@ -55,6 +55,6 @@ def update_plugins():
     if updated > 0:
         with open(LOCAL_MANIFEST, "wb") as f:
             f.write(remote_raw)
-        print(f"[Updater] تم تحديث {updated} إضافة بنجاح.")
+        print(f"[Updater] Done. Updated {updated} plugin(s).")
     else:
-        print("[Updater] جميع الإضافات محدّثة.")
+        print("[Updater] All plugins are up to date.")
