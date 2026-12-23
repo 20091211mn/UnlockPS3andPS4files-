@@ -592,6 +592,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               : const Icon(Icons.unarchive_rounded, size: 18),
                           label: Text(_extracting ? 'Working...' : 'Extract PKG'),
                         ),
+                      ),
+                    ],
+                  ],
+                ),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
@@ -602,10 +606,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.cloud_sync_rounded, size: 18),
                     label: const Text('Unity Cloud Extractor (UnityPy + DLL)'),
                   ),
-                ),
-                      ),
-                    ],
-                  ],
                 ),
                 if (_extractStatus.isNotEmpty) ...[
                   const SizedBox(height: 8),
