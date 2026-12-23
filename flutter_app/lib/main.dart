@@ -1,0 +1,512 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+const String kRepo = '20091211mn/UnlockPS3andPS4files-';
+const String kBranch = 'main';
+const String kRawBase = 'https://raw.githubusercontent.com/$kRepo/$kBranch';
+
+const String kDefaultRulesJson = '''
+{
+  "version": "1.0.0",
+  "rules": [
+    {"id":"param_sfo","name":"PARAM.SFO Metadata","platform":"PS3/PS4","magic_hex":"00505346","parser":"sfo","note":"Contains title ID, app version, category, and system parameters."},
+    {"id":"elf","name":"ELF Executable","platform":"PS3/PS4","magic_hex":"7F454C46","parser":"elf","note":"Inspects bitness, endianness, and CPU architecture."},
+    {"id":"ps3_self","name":"PS3 SELF / SPRX Container","platform":"PS3","magic_hex":"53434500","parser":"header","note":"Signed PS3 executable/library wrapper (Cell Big-Endian)."},
+    {"id":"ps4_self","name":"PS4 SELF / SPRX Container","platform":"PS4","magic_hex":"4F153D1D","parser":"header","note":"Signed PS4 executable/library wrapper (x86-64 Little-Endian)."},
+    {"id":"ps3_pkg","name":"PS3 PKG Package","platform":"PS3","magic_hex":"7F504B47","parser":"header","note":"PS3 installable package archive."},
+    {"id":"ps4_pkg","name":"PS4 PKG Package","platform":"PS4","magic_hex":"7F434E54","parser":"header","note":"PS4 CNT installable package archive."},
+    {"id":"psarc","name":"PSARC Archive","platform":"PS3/PS4","magic_hex":"50534152","parser":"psarc","note":"PlayStation Archive container for game assets."},
+    {"id":"gnf","name":"GNF Texture","platform":"PS4","magic_hex":"474E4620","parser":"header","note":"PS4 native GPU texture format."},
+    {"id":"dds","name":"DDS Texture","platform":"Shared","magic_hex":"44445320","parser":"header","note":"DirectDraw Surface texture, compatible with conversion pipelines."}
+  ]
+}
+''';
+
+void main() => runApp(const UnlockApp());
+
+class UnlockApp extends StatelessWidget {
+  const UnlockApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'PS3/PS4 Porting Lab',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        colorSchemeSeed: const Color(0xFF3B82F6),
+        scaffoldBackgroundColor: const Color(0xFF0B1120),
+        cardTheme: CardTheme(
+          color: const Color(0xFF131C31),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}
+
+class FormatRule {
+  final String id;
+  final String name;
+  final String platform;
+  final String magicHex;
+  final String parser;
+  final String note;
+
+  FormatRule({
+    required this.id,
+    required this.name,
+    required this.platform,
+    required this.magicHex,
+    required this.parser,
+    required this.note,
+  });
+
+  factory FormatRule.fromJson(Map<String, dynamic> j) => FormatRule(
+        id: j['id'] ?? '',
+        name: j['name'] ?? 'Unknown',
+        platform: j['platform'] ?? 'Unknown',
+        magicHex: (j['magic_hex'] ?? '').toString().toUpperCase(),
+        parser: j['parser'] ?? 'header',
+        note: j['note'] ?? '',
+      );
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _tab = 0;
+  String _rulesVersion = '1.0.0';
+  String _rulesHash = 'builtin';
+  List<FormatRule> _rules = [];
+  Map<String, String>? _lastResult;
+  String? _pickedName;
+  bool _checking = false;
+  String _updateStatus = 'Using built-in rules. Tap below to check for JSON rule updates.';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRules();
+  }
+
+  Future<File> _rulesFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/format_rules.json');
+  }
+
+  Future<void> _loadRules() async {
+    String raw = kDefaultRulesJson;
+    final f = await _rulesFile();
+    if (await f.exists()) {
+      raw = await f.readAsString();
+    }
+    _applyRulesJson(raw);
+  }
+
+  void _applyRulesJson(String raw) {
+    final data = jsonDecode(raw) as Map<String, dynamic>;
+    final list = (data['rules'] as List)
+        .map((e) => FormatRule.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final digest = sha256.convert(utf8.encode(raw)).toString();
+    setState(() {
+      _rulesVersion = (data['version'] ?? '1.0.0').toString();
+      _rulesHash = digest.substring(0, 10);
+      _rules = list;
+    });
+  }
+
+  Future<void> _pickAndInspect() async {
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.any,
+      withReadStream: true,
+    );
+    if (res == null || res.files.isEmpty) return;
+
+    final file = res.files.first;
+    final name = file.name;
+    final size = file.size;
+
+    Uint8List header = Uint8List(0);
+    if (file.readStream != null) {
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in file.readStream!) {
+        builder.add(chunk);
+        if (builder.length >= 65536) break;
+      }
+      final all = builder.takeBytes();
+      header = all.length > 65536 ? all.sublist(0, 65536) : all;
+    } else if (file.path != null) {
+      final raf = await File(file.path!).open();
+      header = await raf.read(65536);
+      await raf.close();
+    }
+
+    final magicHex = header.length >= 4
+        ? header.sublist(0, 4).map((b) => b.toRadixString(16).padLeft(2, '0')).join().toUpperCase()
+        : '';
+
+    FormatRule? matched;
+    for (final r in _rules) {
+      if (magicHex.startsWith(r.magicHex)) {
+        matched = r;
+        break;
+      }
+    }
+
+    final out = <String, String>{
+      'File': name,
+      'Size': _formatBytes(size),
+      'Magic': magicHex.isEmpty ? 'N/A' : magicHex,
+    };
+
+    if (matched == null) {
+      out['Format'] = 'Unknown / Unrecognized';
+      out['Note'] = 'Check for JSON rule updates or add a custom rule.';
+    } else {
+      out['Format'] = matched.name;
+      out['Platform'] = matched.platform;
+      if (matched.parser == 'elf' && header.length >= 20) {
+        _parseElf(header, out);
+      } else if (matched.parser == 'psarc' && header.length >= 16) {
+        final bd = ByteData.sublistView(header);
+        final maj = bd.getUint16(4, Endian.big);
+        final min = bd.getUint16(6, Endian.big);
+        final comp = ascii.decode(header.sublist(8, 12), allowInvalid: true);
+        out['PSARC Version'] = '$maj.$min';
+        out['Compression'] = comp;
+      } else if (matched.parser == 'sfo' && header.length >= 20) {
+        _parseSfo(header, out);
+      }
+      out['Porting Note'] = matched.note;
+    }
+
+    setState(() {
+      _pickedName = name;
+      _lastResult = out;
+      _tab = 0;
+    });
+  }
+
+  void _parseElf(Uint8List h, Map<String, String> out) {
+    final bitness = h[4] == 2 ? '64-bit' : '32-bit';
+    final isLittle = h[5] == 1;
+    final bd = ByteData.sublistView(h);
+    final machine = bd.getUint16(18, isLittle ? Endian.little : Endian.big);
+    final mName = {
+      0x14: 'PowerPC (32-bit)',
+      0x15: 'PowerPC64 (PS3 Cell PPU)',
+      0x3E: 'x86-64 (PS4 AMD Jaguar)',
+    }[machine] ?? 'Unknown (0x${machine.toRadixString(16).toUpperCase()})';
+    out['Bitness'] = bitness;
+    out['Endianness'] = isLittle ? 'Little-Endian' : 'Big-Endian';
+    out['CPU'] = mName;
+  }
+
+  void _parseSfo(Uint8List data, Map<String, String> out) {
+    try {
+      final bd = ByteData.sublistView(data);
+      final keyTable = bd.getUint32(8, Endian.little);
+      final dataTable = bd.getUint32(12, Endian.little);
+      final count = bd.getUint32(16, Endian.little);
+      for (int i = 0; i < count && i < 20; i++) {
+        final off = 20 + i * 16;
+        if (off + 16 > data.length) break;
+        final kOff = bd.getUint16(off, Endian.little);
+        final fmt = bd.getUint16(off + 2, Endian.little);
+        final dLen = bd.getUint32(off + 4, Endian.little);
+        final dOff = bd.getUint32(off + 12, Endian.little);
+        final kStart = keyTable + kOff;
+        final kEnd = data.indexOf(0, kStart);
+        if (kEnd <= kStart) continue;
+        final key = utf8.decode(data.sublist(kStart, kEnd), allowMalformed: true);
+        final vStart = dataTable + dOff;
+        if (vStart + dLen > data.length) continue;
+        if (fmt == 0x0404 && dLen == 4) {
+          out[key] = bd.getUint32(vStart, Endian.little).toString();
+        } else if (fmt == 0x0204) {
+          final slice = data.sublist(vStart, vStart + dLen);
+          final zero = slice.indexOf(0);
+          out[key] = utf8.decode(zero >= 0 ? slice.sublist(0, zero) : slice, allowMalformed: true);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _checkUpdates() async {
+    setState(() {
+      _checking = true;
+      _updateStatus = 'Checking rules_manifest.json...';
+    });
+    try {
+      final mResp = await http
+          .get(Uri.parse('$kRawBase/rules/rules_manifest.json'))
+          .timeout(const Duration(seconds: 15));
+      if (mResp.statusCode != 200) {
+        setState(() {
+          _updateStatus =
+              'HTTP ${mResp.statusCode}: Make rules public or publish a public rules repo to update without a token.';
+        });
+        return;
+      }
+      final manifest = jsonDecode(mResp.body) as Map<String, dynamic>;
+      final expectedHash = (manifest['sha256'] ?? '').toString();
+      final f = await _rulesFile();
+      final currentHash = await f.exists()
+          ? sha256.convert(utf8.encode(await f.readAsString())).toString()
+          : '';
+
+      if (currentHash == expectedHash) {
+        setState(() {
+          _updateStatus = 'Format rules are already up to date (v${manifest['version']}).';
+        });
+        return;
+      }
+
+      final rPath = manifest['path'] ?? 'rules/format_rules.json';
+      final rResp = await http
+          .get(Uri.parse('$kRawBase/$rPath'))
+          .timeout(const Duration(seconds: 15));
+      if (rResp.statusCode != 200) {
+        setState(() => _updateStatus = 'Failed to download rules (HTTP ${rResp.statusCode}).');
+        return;
+      }
+      final actualHash = sha256.convert(rResp.bodyBytes).toString();
+      if (actualHash != expectedHash) {
+        setState(() => _updateStatus = 'Integrity check failed (SHA-256 mismatch).');
+        return;
+      }
+
+      await f.writeAsBytes(rResp.bodyBytes);
+      _applyRulesJson(utf8.decode(rResp.bodyBytes));
+      final kb = ((manifest['size'] ?? rResp.bodyBytes.length) / 1024).toStringAsFixed(2);
+      setState(() {
+        _updateStatus = 'Updated to v${manifest['version']} ($kb KB). No APK reinstall needed.';
+      });
+    } catch (e) {
+      setState(() => _updateStatus = 'Update failed: $e');
+    } finally {
+      setState(() => _checking = false);
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  Widget _badge(String text) {
+    Color c = const Color(0xFF3B82F6);
+    if (text.contains('PS3') && !text.contains('PS4')) c = const Color(0xFF8B5CF6);
+    if (text.contains('PS4') && !text.contains('PS3')) c = const Color(0xFF06B6D4);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: c.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.withOpacity(0.5)),
+      ),
+      child: Text(text, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+    );
+  }
+
+  Widget _buildInspectTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Inspect PS3 / PS4 File',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Text(
+                  'Uses Android native file picker (SAF) — sees .pkg, .sfo, .elf, .self, .psarc and large files instantly.',
+                  style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 13),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _pickAndInspect,
+                    icon: const Icon(Icons.folder_open_rounded),
+                    label: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text('Pick Any File (.pkg / .sfo / .elf)'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_lastResult != null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.description_rounded, color: Color(0xFF3B82F6)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _pickedName ?? 'Result',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (_lastResult!['Platform'] != null) _badge(_lastResult!['Platform']!),
+                    ],
+                  ),
+                  const Divider(height: 24, color: Colors.white12),
+                  ..._lastResult!.entries.map(
+                    (e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 118,
+                            child: Text(
+                              e.key,
+                              style: TextStyle(color: Colors.blueGrey.shade300, fontSize: 13),
+                            ),
+                          ),
+                          Expanded(
+                            child: SelectableText(
+                              e.value,
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRulesTab() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _rules.length,
+      itemBuilder: (ctx, i) {
+        final r = _rules[i];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            title: Text(r.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Magic: 0x${r.magicHex}\n${r.note}',
+                  style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 12.5)),
+            ),
+            trailing: _badge(r.platform),
+            isThreeLine: true,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildUpdatesTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('JSON Rule Pack Updates',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                Text('Loaded version: v$_rulesVersion', style: const TextStyle(fontSize: 14)),
+                Text('Formats active: ${_rules.length}', style: const TextStyle(fontSize: 14)),
+                Text('SHA-256: $_rulesHash...',
+                    style: TextStyle(color: Colors.blueGrey.shade300, fontSize: 12.5)),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _checking ? null : _checkUpdates,
+                    icon: _checking
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.system_update_alt_rounded),
+                    label: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(_checking ? 'Checking...' : 'Check for Updates'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(_updateStatus,
+                    style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F172A),
+        title: const Text('PS3/PS4 Porting Lab', style: TextStyle(fontWeight: FontWeight.bold)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(child: _badge('Rules v$_rulesVersion')),
+          ),
+        ],
+      ),
+      body: [_buildInspectTab(), _buildRulesTab(), _buildUpdatesTab()][_tab],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        backgroundColor: const Color(0xFF0F172A),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.search_rounded), label: 'Inspect'),
+          NavigationDestination(icon: Icon(Icons.layers_rounded), label: 'Rules'),
+          NavigationDestination(icon: Icon(Icons.download_rounded), label: 'Updates'),
+        ],
+      ),
+    );
+  }
+}

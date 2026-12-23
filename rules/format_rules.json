@@ -1,0 +1,77 @@
+{
+  "version": "1.0.0",
+  "rules": [
+    {
+      "id": "param_sfo",
+      "name": "PARAM.SFO Metadata",
+      "platform": "PS3/PS4",
+      "magic_hex": "00505346",
+      "parser": "sfo",
+      "note": "Contains title ID, app version, category, and system parameters."
+    },
+    {
+      "id": "elf",
+      "name": "ELF Executable",
+      "platform": "PS3/PS4",
+      "magic_hex": "7F454C46",
+      "parser": "elf",
+      "note": "Inspects bitness, endianness, and CPU architecture."
+    },
+    {
+      "id": "ps3_self",
+      "name": "PS3 SELF / SPRX Container",
+      "platform": "PS3",
+      "magic_hex": "53434500",
+      "parser": "header",
+      "note": "Signed PS3 executable/library wrapper (Cell Big-Endian)."
+    },
+    {
+      "id": "ps4_self",
+      "name": "PS4 SELF / SPRX Container",
+      "platform": "PS4",
+      "magic_hex": "4F153D1D",
+      "parser": "header",
+      "note": "Signed PS4 executable/library wrapper (x86-64 Little-Endian)."
+    },
+    {
+      "id": "ps3_pkg",
+      "name": "PS3 PKG Package",
+      "platform": "PS3",
+      "magic_hex": "7F504B47",
+      "parser": "header",
+      "note": "PS3 installable package archive."
+    },
+    {
+      "id": "ps4_pkg",
+      "name": "PS4 PKG Package",
+      "platform": "PS4",
+      "magic_hex": "7F434E54",
+      "parser": "header",
+      "note": "PS4 CNT installable package archive."
+    },
+    {
+      "id": "psarc",
+      "name": "PSARC Archive",
+      "platform": "PS3/PS4",
+      "magic_hex": "50534152",
+      "parser": "psarc",
+      "note": "PlayStation Archive container for game assets."
+    },
+    {
+      "id": "gnf",
+      "name": "GNF Texture",
+      "platform": "PS4",
+      "magic_hex": "474E4620",
+      "parser": "header",
+      "note": "PS4 native GPU texture format."
+    },
+    {
+      "id": "dds",
+      "name": "DDS Texture",
+      "platform": "Shared",
+      "magic_hex": "44445320",
+      "parser": "header",
+      "note": "DirectDraw Surface texture, compatible with conversion pipelines."
+    }
+  ]
+}
