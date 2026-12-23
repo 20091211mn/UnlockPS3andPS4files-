@@ -1,3 +1,4 @@
+import 'browser_page.dart';
 import 'ps3_pkg.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -99,6 +100,10 @@ class _HomeScreenState extends State<HomeScreen> {
   List<FormatRule> _rules = [];
   Map<String, String>? _lastResult;
   String? _pickedName;
+  String? _pickedPath;
+  bool _isDebugPkg = false;
+  bool _extracting = false;
+  String _extractStatus = '';
   bool _checking = false;
   String _updateStatus = 'Using built-in rules. Tap below to check for JSON rule updates.';
 
@@ -210,6 +215,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() {
       _pickedName = name;
+      _pickedPath = file.path;
+      _isDebugPkg = Ps3Pkg.isDebugPkg(header);
+      _extractStatus = '';
       _lastResult = out;
       _tab = 0;
     });
@@ -343,6 +351,54 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+
+  Future<Directory> _extractedRoot() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return Directory('${dir.path}/extracted');
+  }
+
+  Future<void> _openBrowser({Directory? dir, String title = 'Extracted Files'}) async {
+    final target = dir ?? await _extractedRoot();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PackageBrowserPage(rootDir: target, title: title),
+      ),
+    );
+  }
+
+  Future<void> _extractCurrentPkg() async {
+    final path = _pickedPath;
+    if (path == null) {
+      setState(() => _extractStatus = 'Cannot access file path directly from this picker.');
+      return;
+    }
+    setState(() {
+      _extracting = true;
+      _extractStatus = 'Starting extraction...';
+    });
+    try {
+      final root = await _extractedRoot();
+      final titleId = (_lastResult?['Title ID'] ?? 'PS3_PKG').replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final outDir = Directory('${root.path}/$titleId');
+      final count = await Ps3Pkg.extractDebugPkg(
+        pkgPath: path,
+        outputDir: outDir,
+        onProgress: (done, total, label) {
+          if (mounted) {
+            setState(() => _extractStatus = 'Extracting ($done/$total): $label');
+          }
+        },
+      );
+      setState(() => _extractStatus = 'Done! Extracted $count item(s).');
+      await _openBrowser(dir: outDir, title: titleId);
+    } catch (e) {
+      setState(() => _extractStatus = 'Extract failed: $e');
+    } finally {
+      if (mounted) setState(() => _extracting = false);
+    }
+  }
+
   String _formatBytes(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
@@ -394,6 +450,38 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openBrowser(),
+                        icon: const Icon(Icons.folder_copy_rounded, size: 18),
+                        label: const Text('Browse Files'),
+                      ),
+                    ),
+                    if (_isDebugPkg) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _extracting ? null : _extractCurrentPkg,
+                          icon: _extracting
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.unarchive_rounded, size: 18),
+                          label: Text(_extracting ? 'Working...' : 'Extract PKG'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (_extractStatus.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(_extractStatus, style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 12.5)),
+                ],
               ],
             ),
           ),
