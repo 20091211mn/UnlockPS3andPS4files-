@@ -44,7 +44,7 @@ class UnlockApp extends StatelessWidget {
         brightness: Brightness.dark,
         colorSchemeSeed: const Color(0xFF3B82F6),
         scaffoldBackgroundColor: const Color(0xFF0B1120),
-        cardTheme: CardTheme(
+        cardTheme: CardThemeData(
           color: const Color(0xFF131C31),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         ),
