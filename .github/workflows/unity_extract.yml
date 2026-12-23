@@ -1,0 +1,100 @@
+name: Extract Unity PS3 Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: "Folder inside repo containing unpacked Unity files (e.g. input_unity)"
+        required: true
+        default: "input_unity"
+
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install UnityPy and ilspycmd
+        run: |
+          pip install --upgrade pip UnityPy Pillow
+          dotnet tool install -g ilspycmd
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Extract Unity assets and decompile DLL
+        env:
+          TARGET_DIR: ${{ github.event.inputs.folder }}
+        run: |
+          mkdir -p out_unity/textures out_unity/audio out_unity/meshes out_unity/text out_unity/csharp
+          python - << 'PY'
+          import os, sys, UnityPy
+
+          src = os.environ.get("TARGET_DIR", "input_unity")
+          if not os.path.isdir(src):
+              raise SystemExit(f"Folder not found: {src}")
+
+          for root, _, files in os.walk(src):
+              for fn in files:
+                  full = os.path.join(root, fn)
+                  low = fn.lower()
+                  if low.endswith(".assets") or low.startswith("level") or low.startswith("sharedassets") or low == "globalgamemanagers":
+                      try:
+                          env = UnityPy.load(full)
+                          for obj in env.objects:
+                              t = obj.type.name
+                              try:
+                                  if t in ("Texture2D", "Sprite"):
+                                      data = obj.read()
+                                      name = getattr(data, "name", None) or f"tex_{obj.path_id}"
+                                      safe = "".join(c if c.isalnum() or c in "_-" else "_" for c in name)
+                                      data.image.save(f"out_unity/textures/{safe}_{obj.path_id}.png")
+                                  elif t == "AudioClip":
+                                      data = obj.read()
+                                      for sname, sdata in getattr(data, "samples", {}).items():
+                                          safe = "".join(c if c.isalnum() or c in "_-." else "_" for c in sname)
+                                          with open(f"out_unity/audio/{safe}", "wb") as f:
+                                              f.write(sdata)
+                                  elif t == "Mesh":
+                                      data = obj.read()
+                                      name = getattr(data, "name", None) or f"mesh_{obj.path_id}"
+                                      safe = "".join(c if c.isalnum() or c in "_-" else "_" for c in name)
+                                      with open(f"out_unity/meshes/{safe}_{obj.path_id}.obj", "w", encoding="utf-8") as f:
+                                          f.write(data.export())
+                                  elif t == "TextAsset":
+                                      data = obj.read()
+                                      name = getattr(data, "name", None) or f"txt_{obj.path_id}"
+                                      safe = "".join(c if c.isalnum() or c in "_-" else "_" for c in name)
+                                      with open(f"out_unity/text/{safe}_{obj.path_id}.txt", "wb") as f:
+                                          f.write(bytes(data.script))
+                              except Exception:
+                                  pass
+                      except Exception as e:
+                          print(f"Skip {full}: {e}")
+          print("UnityPy extraction done.")
+          PY
+
+          DLL=$(find "$TARGET_DIR" -iname "Assembly-CSharp.dll" | head -n 1 || true)
+          if [ -n "$DLL" ]; then
+            echo "Decompiling $DLL..."
+            ilspycmd -p -o out_unity/csharp "$DLL" || true
+          fi
+
+      - name: Zip extracted output
+        run: |
+          zip -r unity_extracted.zip out_unity
+
+      - name: Upload extracted assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-extracted-assets
+          path: unity_extracted.zip
