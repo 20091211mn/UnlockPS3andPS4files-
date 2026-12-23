@@ -5,14 +5,12 @@ MANIFEST="android/app/src/main/AndroidManifest.xml"
 RES_XML="android/app/src/main/res/xml"
 mkdir -p "$RES_XML"
 
-# Add INTERNET and REQUEST_INSTALL_PACKAGES permissions
 if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
   sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application|' "$MANIFEST"
 elif ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
   sed -i 's|<application|<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application|' "$MANIFEST"
 fi
 
-# Add FileProvider for Android 7+ APK installation
 cat << 'XML' > "$RES_XML/update_file_paths.xml"
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
@@ -25,7 +23,6 @@ if ! grep -q "update_file_paths" "$MANIFEST"; then
   sed -i 's|</application>|    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_file_paths"/></provider>\n    </application>|' "$MANIFEST"
 fi
 
-# Add native installApk MethodChannel to MainActivity.kt
 MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
 if [ -n "$MAIN_KT" ]; then
   PKG=$(grep -m1 '^package ' "$MAIN_KT" | awk '{print $2}')
@@ -83,12 +80,45 @@ class MainActivity : FlutterActivity() {
     }
 }
 KT
-  echo "Patched MainActivity.kt successfully."
 fi
 
-# Configure release signing if keystore exists
-if [ -f "android/app/upload-keystore.jks" ] && [ -n "${KEYSTORE_PASSWORD:-}" ]; then
-  cat << 'GRADLE' > android/app/signing_append.gradle
-GRADLE
-  echo "Release keystore detected."
+# Configure fixed release signing from android/key.properties
+if [ -f "android/key.properties" ] && [ -f "android/app/upload-keystore.jks" ]; then
+  python3 - << 'PY'
+import pathlib
+
+kts = pathlib.Path("android/app/build.gradle.kts")
+if kts.exists():
+    txt = kts.read_text()
+    if "key.properties" not in txt:
+        header = (
+            "import java.util.Properties\n"
+            "import java.io.FileInputStream\n\n"
+            "val keystoreProperties = Properties()\n"
+            "val keystorePropertiesFile = rootProject.file(\"key.properties\")\n"
+            "if (keystorePropertiesFile.exists()) {\n"
+            "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
+            "}\n\n"
+        )
+        txt = header + txt
+        signing_block = (
+            "    signingConfigs {\n"
+            "        create(\"release\") {\n"
+            "            keyAlias = keystoreProperties.getProperty(\"keyAlias\")\n"
+            "            keyPassword = keystoreProperties.getProperty(\"keyPassword\")\n"
+            "            storeFile = file(keystoreProperties.getProperty(\"storeFile\"))\n"
+            "            storePassword = keystoreProperties.getProperty(\"storePassword\")\n"
+            "        }\n"
+            "    }\n\n"
+        )
+        txt = txt.replace("    buildTypes {", signing_block + "    buildTypes {", 1)
+        txt = txt.replace(
+            'signingConfig = signingConfigs.getByName("debug")',
+            'signingConfig = signingConfigs.getByName("release")',
+        )
+        kts.write_text(txt)
+        print("Configured release signing in build.gradle.kts")
+else:
+    print("build.gradle.kts not found; skipping Kotlin DSL patch.")
+PY
 fi

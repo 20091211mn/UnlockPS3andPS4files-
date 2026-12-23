@@ -34,21 +34,27 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android wrapper & patch manifest/updater
-        run: |
-          flutter create . --platforms=android --org org.psporting --project-name unlock_ps_files
-          bash tool/patch_android.sh
-
-      - name: Restore signing key (if configured)
+      - name: Generate Android wrapper & restore signing key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          flutter create . --platforms=android --org org.psporting --project-name unlock_ps_files
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > android/app/upload-keystore.jks
-            echo "Signing key restored."
+            cat << PROPS > android/key.properties
+          storePassword=$STORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          PROPS
+            echo "Release signing key restored."
           else
             echo "No signing key secret found; using debug signing key."
           fi
+          bash tool/patch_android.sh
 
       - name: Build release APK
         run: |
