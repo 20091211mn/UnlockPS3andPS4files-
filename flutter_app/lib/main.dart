@@ -1,3 +1,4 @@
+import 'cloud_unity_page.dart';
 import 'app_updater.dart';
 import 'psarc.dart';
 import 'browser_page.dart';
@@ -591,6 +592,17 @@ class _HomeScreenState extends State<HomeScreen> {
                               : const Icon(Icons.unarchive_rounded, size: 18),
                           label: Text(_extracting ? 'Working...' : 'Extract PKG'),
                         ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const CloudUnityPage()),
+                    ),
+                    icon: const Icon(Icons.cloud_sync_rounded, size: 18),
+                    label: const Text('Unity Cloud Extractor (UnityPy + DLL)'),
+                  ),
+                ),
                       ),
                     ],
                   ],
