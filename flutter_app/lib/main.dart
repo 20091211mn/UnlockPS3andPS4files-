@@ -1,3 +1,5 @@
+import 'settings_page.dart';
+import 'app_settings.dart';
 import 'cloud_unity_page.dart';
 import 'app_updater.dart';
 import 'psarc.dart';
@@ -98,6 +100,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
+  AppSettings _settings = AppSettings();
   String _rulesVersion = '1.0.0';
   String _rulesHash = 'builtin';
   List<FormatRule> _rules = [];
@@ -125,6 +128,30 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<File> _rulesFile() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/format_rules.json');
+  }
+
+
+  Future<void> _initSettings() async {
+    final loaded = await AppSettings.load();
+    if (!mounted) return;
+    setState(() => _settings = loaded);
+    if (loaded.autoUpdate) {
+      _checkUpdates();
+      _checkApkUpdate();
+    }
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SettingsPage(
+          settings: _settings,
+          onChanged: () {
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _loadRules() async {
@@ -533,7 +560,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Inspect PS3 / PS4 File',
+                Text(_settings.tr('Inspect PS3 / PS4 File', 'فحص ملف PS3 / PS4'),
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 Text(
@@ -548,7 +575,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.folder_open_rounded),
                     label: const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Text('Pick Any File (.pkg / .sfo / .elf)'),
+                      child: Text(_settings.tr('Pick Any File (.pkg / .sfo / .elf)', 'اختر أي ملف (.pkg / .sfo / .elf)')),
                     ),
                   ),
                 ),
@@ -559,7 +586,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: OutlinedButton.icon(
                         onPressed: () => _openBrowser(),
                         icon: const Icon(Icons.folder_copy_rounded, size: 18),
-                        label: const Text('Browse Files'),
+                        label: Text(_settings.tr('Browse Files', 'تصفح الملفات')),
                       ),
                     ),
                     if (_isPsarc) ...[
@@ -604,7 +631,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       MaterialPageRoute(builder: (_) => const CloudUnityPage()),
                     ),
                     icon: const Icon(Icons.cloud_sync_rounded, size: 18),
-                    label: const Text('Unity Cloud Extractor (UnityPy + DLL)'),
+                    label: Text(_settings.tr('Unity Cloud Extractor (UnityPy + DLL)', 'مستخرج Unity السحابي (UnityPy + DLL)')),
                   ),
                 ),
                 if (_extractStatus.isNotEmpty) ...[
@@ -702,7 +729,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('JSON Rule Pack Updates',
+                Text(_settings.tr('JSON Rule Pack Updates', 'تحديث قواعد JSON'),
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 12),
                 Text('Loaded version: v$_rulesVersion', style: const TextStyle(fontSize: 14)),
@@ -723,7 +750,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         : const Icon(Icons.system_update_alt_rounded),
                     label: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(_checking ? 'Checking...' : 'Check for Updates'),
+                      child: Text(_checking ? _settings.tr('Checking...', 'جاري التحقق...') : _settings.tr('Check for Updates', 'التحقق من تحديثات القواعد')),
                     ),
                   ),
                 ),
@@ -741,7 +768,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('App Update (GitHub Releases)',
+                Text(_settings.tr('App Update (GitHub Releases)', 'تحديث التطبيق (APK)'),
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 Text('Installed build: #$kBuildNumber', style: const TextStyle(fontSize: 14)),
@@ -751,7 +778,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: OutlinedButton.icon(
                     onPressed: (_checkingApk || _downloadingApk) ? null : _checkApkUpdate,
                     icon: const Icon(Icons.system_update_rounded),
-                    label: Text(_checkingApk ? 'Checking...' : 'Check App Update (APK)'),
+                    label: Text(_checkingApk ? _settings.tr('Checking...', 'جاري التحقق...') : _settings.tr('Check App Update (APK)', 'التحقق من تحديث التطبيق (APK)')),
                   ),
                 ),
                 if (_availableApk != null) ...[
@@ -783,11 +810,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return Directionality(
+      textDirection: _settings.isArabic ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
         title: const Text('PS3/PS4 Porting Lab', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
+          IconButton(
+            tooltip: _settings.tr('Settings', 'الإعدادات'),
+            icon: const Icon(Icons.settings_rounded),
+            onPressed: _openSettings,
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Center(child: _badge('Rules v$_rulesVersion')),
@@ -800,11 +834,12 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         backgroundColor: const Color(0xFF0F172A),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.search_rounded), label: 'Inspect'),
-          NavigationDestination(icon: Icon(Icons.layers_rounded), label: 'Rules'),
-          NavigationDestination(icon: Icon(Icons.download_rounded), label: 'Updates'),
+          NavigationDestination(icon: Icon(Icons.search_rounded), label: _settings.tr('Inspect', 'فحص')),
+          NavigationDestination(icon: Icon(Icons.layers_rounded), label: _settings.tr('Rules', 'القواعد')),
+          NavigationDestination(icon: Icon(Icons.download_rounded), label: _settings.tr('Updates', 'التحديثات')),
         ],
       ),
+    ),
     );
   }
 }
