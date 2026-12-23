@@ -36,35 +36,34 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install --upgrade buildozer "cython<3.1"
 
-      - name: Skip unstable rc build-tools in Buildozer
+      - name: Skip rc build-tools in Buildozer
         run: |
           python - << 'PY'
-          import pathlib, re, buildozer.targets.android as a
+          import pathlib, buildozer.targets.android as a
           p = pathlib.Path(a.__file__)
           txt = p.read_text()
-          new_txt = re.sub(
-              r"(build_tools_versions\s*=\s*\[[^\]]+\])",
-              r"\1\n        build_tools_versions = [v for v in build_tools_versions if 'rc' not in str(v).lower()] or build_tools_versions",
-              txt,
-          )
-          if new_txt != txt:
-              p.write_text(new_txt)
-              print("Patched build_tools_versions list to skip rc releases.")
+          old1 = "if not line.strip().startswith('build-tools;'):"
+          new1 = "if not line.strip().startswith('build-tools;') or '-rc' in line:"
+          old2 = 'if not line.strip().startswith("build-tools;"):'
+          new2 = 'if not line.strip().startswith("build-tools;") or "-rc" in line:'
+          if old1 in txt:
+              txt = txt.replace(old1, new1)
+              p.write_text(txt)
+              print("Patched build-tools filter (single quotes).")
+          elif old2 in txt:
+              txt = txt.replace(old2, new2)
+              p.write_text(txt)
+              print("Patched build-tools filter (double quotes).")
           else:
-              txt = txt.replace(
-                  "build_tools_version = max(",
-                  "build_tools_version = max([v for v in ",
-              )
-              p.write_text(txt.replace(
-                  "'build-tools;{}'.format(version)",
-                  "'build-tools;34.0.0'",
-              ))
-              print("Fallback patch applied: pinned build-tools to 34.0.0.")
+              for i, line in enumerate(txt.splitlines(), 1):
+                  if "build-tools;" in line:
+                      print(f"LINE {i}: {line}")
+              raise SystemExit("build-tools line not matched!")
           PY
 
       - name: Build APK
         run: |
-          yes | buildozer -v android debug
+          buildozer -v android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
