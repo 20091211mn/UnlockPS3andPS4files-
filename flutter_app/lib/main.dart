@@ -1,3 +1,4 @@
+import 'ps3_pkg.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -198,6 +199,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final comp = ascii.decode(header.sublist(8, 12), allowInvalid: true);
         out['PSARC Version'] = '$maj.$min';
         out['Compression'] = comp;
+      } else if (matched.id == 'ps3_pkg') {
+        Ps3Pkg.parseHeader(header, out);
       } else if (matched.parser == 'sfo' && header.length >= 20) {
         _parseSfo(header, out);
       }
