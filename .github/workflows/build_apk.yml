@@ -61,6 +61,14 @@ jobs:
               raise SystemExit("build-tools line not matched!")
           PY
 
+      - name: Cache Buildozer downloads and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build_apk.yml') }}
+
       - name: Build APK
         run: |
           set -o pipefail
