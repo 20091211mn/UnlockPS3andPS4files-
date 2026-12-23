@@ -573,8 +573,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: FilledButton.icon(
                     onPressed: _pickAndInspect,
                     icon: const Icon(Icons.folder_open_rounded),
-                    label: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
+                    label: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(_settings.tr('Pick Any File (.pkg / .sfo / .elf)', 'اختر أي ملف (.pkg / .sfo / .elf)')),
                     ),
                   ),
@@ -833,7 +833,7 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         backgroundColor: const Color(0xFF0F172A),
-        destinations: const [
+        destinations: [
           NavigationDestination(icon: Icon(Icons.search_rounded), label: _settings.tr('Inspect', 'فحص')),
           NavigationDestination(icon: Icon(Icons.layers_rounded), label: _settings.tr('Rules', 'القواعد')),
           NavigationDestination(icon: Icon(Icons.download_rounded), label: _settings.tr('Updates', 'التحديثات')),
