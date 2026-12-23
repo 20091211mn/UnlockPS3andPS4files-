@@ -1,3 +1,5 @@
+import 'unity_inspector_page.dart';
+import 'unity_assets.dart';
 import 'settings_page.dart';
 import 'app_settings.dart';
 import 'cloud_unity_page.dart';
@@ -109,6 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _pickedPath;
   bool _isDebugPkg = false;
   bool _isPsarc = false;
+  bool _isUnityAssets = false;
   bool _extracting = false;
   String _extractStatus = '';
   bool _checking = false;
@@ -254,6 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _pickedPath = file.path;
       _isDebugPkg = Ps3Pkg.isDebugPkg(header);
       _isPsarc = PsarcArchive.isPsarc(header);
+      _isUnityAssets = UnityAssetsParser.isAssetsFileName(name);
       _extractStatus = '';
       _lastResult = out;
       _tab = 0;
@@ -564,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 Text(
-                  'Uses Android native file picker (SAF) — sees .pkg, .sfo, .elf, .self, .psarc and large files instantly.',
+                  _settings.tr('Uses Android native file picker (SAF) — sees .pkg, .sfo, .elf, .self, .psarc and .assets instantly.', 'يستخدم مدير ملفات أندرويد الأصلي — يرى ملفات .pkg و.sfo و.elf و.psarc و.assets الكبيرة فورًا.'),
                   style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
@@ -634,6 +638,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     label: Text(_settings.tr('Unity Cloud Extractor (UnityPy + DLL)', 'مستخرج Unity السحابي (UnityPy + DLL)')),
                   ),
                 ),
+                if (_isUnityAssets && _pickedPath != null) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => UnityInspectorPage(
+                            filePath: _pickedPath!,
+                            fileName: _pickedName ?? 'file.assets',
+                            settings: _settings,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.view_list_rounded, size: 18),
+                      label: Text(_settings.tr('Explore Unity .assets Contents', 'استعراض محتويات ملف Unity (.assets)')),
+                    ),
+                  ),
+                ],
                 if (_extractStatus.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(_extractStatus, style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 12.5)),
@@ -732,8 +755,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(_settings.tr('JSON Rule Pack Updates', 'تحديث قواعد JSON'),
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 12),
-                Text('Loaded version: v$_rulesVersion', style: const TextStyle(fontSize: 14)),
-                Text('Formats active: ${_rules.length}', style: const TextStyle(fontSize: 14)),
+                Text('${_settings.tr('Loaded version', 'الإصدار المحمّل')}: v$_rulesVersion', style: const TextStyle(fontSize: 14)),
+                Text('${_settings.tr('Formats active', 'الصيغ المفعّلة')}: ${_rules.length}', style: const TextStyle(fontSize: 14)),
                 Text('SHA-256: $_rulesHash...',
                     style: TextStyle(color: Colors.blueGrey.shade300, fontSize: 12.5)),
                 const SizedBox(height: 16),
@@ -771,7 +794,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(_settings.tr('App Update (GitHub Releases)', 'تحديث التطبيق (APK)'),
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                Text('Installed build: #$kBuildNumber', style: const TextStyle(fontSize: 14)),
+                Text('${_settings.tr('Installed build', 'رقم البناء المثبّت')}: #$kBuildNumber', style: const TextStyle(fontSize: 14)),
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -815,7 +838,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
-        title: const Text('PS3/PS4 Porting Lab', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(_settings.tr('PS3/PS4 Porting Lab', 'مختبر نقل PS3/PS4'), style: const TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
             tooltip: _settings.tr('Settings', 'الإعدادات'),
