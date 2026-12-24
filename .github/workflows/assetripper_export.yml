@@ -1,0 +1,111 @@
+name: AssetRipper Unity Project Exporter
+
+on:
+  workflow_dispatch:
+    inputs:
+      input_url:
+        description: "Direct URL to a ZIP of unpacked Unity files (e.g. granny_dec.zip)"
+        required: false
+        type: string
+        default: ""
+      input_folder:
+        description: "Fallback folder inside this repo if input_url is empty"
+        required: false
+        type: string
+        default: "input_unity"
+
+permissions:
+  contents: read
+
+jobs:
+  export_unity_project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare input Unity files
+        env:
+          INPUT_URL: ${{ inputs.input_url }}
+          INPUT_FOLDER: ${{ inputs.input_folder }}
+        run: |
+          mkdir -p work_in work_out
+          if [ -n "$INPUT_URL" ]; then
+            echo "Downloading input archive..."
+            curl -fL "$INPUT_URL" -o input.zip
+            unzip -q -o input.zip -d work_in
+          elif [ -d "$INPUT_FOLDER" ]; then
+            echo "Copying files from $INPUT_FOLDER..."
+            cp -r "$INPUT_FOLDER"/. work_in/
+          else
+            echo "Error: provide input_url or ensure folder '$INPUT_FOLDER' exists."
+            exit 1
+          fi
+          echo "Input files ready:"
+          ls -lh work_in | head -n 40
+
+      - name: Download latest AssetRipper (Linux x64)
+        run: |
+          mkdir -p assetripper
+          URL=$(curl -fsSL https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest \
+            | python3 -c "import sys, json; assets=json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in assets if 'linux_x64' in a['name'].lower()))")
+          echo "Downloading: $URL"
+          curl -fL "$URL" -o ar_pkg
+          case "$URL" in
+            *.zip) unzip -q -o ar_pkg -d assetripper ;;
+            *.tar.xz|*.tar.gz|*.tgz) tar -xf ar_pkg -C assetripper ;;
+            *) echo "Unknown archive format: $URL"; exit 1 ;;
+          esac
+          BIN=$(find assetripper -type f -name "AssetRipper.GUI.Free" | head -n 1)
+          if [ -z "$BIN" ]; then
+            echo "Could not find AssetRipper.GUI.Free binary"
+            ls -la assetripper
+            exit 1
+          fi
+          chmod +x "$BIN"
+          echo "AR_BIN=$(realpath "$BIN")" >> "$GITHUB_ENV"
+
+      - name: Run AssetRipper headless export
+        run: |
+          IN_DIR=$(realpath work_in)
+          OUT_DIR=$(realpath work_out)
+          "$AR_BIN" --headless --port 8848 > ar.log 2>&1 &
+          AR_PID=$!
+
+          echo "Waiting for AssetRipper server..."
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8848/ > /dev/null 2>&1; then
+              echo "AssetRipper is ready."
+              break
+            fi
+            sleep 1
+          done
+
+          echo "Loading folder: $IN_DIR"
+          curl -fS -X POST "http://127.0.0.1:8848/LoadFolder" \
+            --data-urlencode "path=$IN_DIR" || true
+
+          echo "Exporting Unity project to: $OUT_DIR"
+          curl -fS -X POST "http://127.0.0.1:8848/Export/UnityProject" \
+            --data-urlencode "path=$OUT_DIR" || true
+
+          kill "$AR_PID" 2>/dev/null || true
+          echo "Exported contents:"
+          ls -lh "$OUT_DIR" | head -n 40
+          echo "AssetRipper log (tail):"
+          tail -n 40 ar.log || true
+
+      - name: Zip exported Unity project
+        run: |
+          cd work_out
+          zip -r -q ../unity_project_export.zip .
+          ls -lh ../unity_project_export.zip
+
+      - name: Upload Unity Project Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity_project_export
+          path: unity_project_export.zip
+          retention-days: 14
