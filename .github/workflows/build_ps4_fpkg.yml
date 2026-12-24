@@ -105,7 +105,7 @@ jobs:
           find . -maxdepth 3 -name "eboot.bin" -exec cp {} "$OUT_DIR"/ \;
           find . -maxdepth 3 -name "param.sfo" -exec cp {} "$OUT_DIR"/ \;
 
-          if [ "$(find ../out_pkg -type f | wc -l)" -eq 0 ]; then
+          if [ "$(find "$OUT_DIR" -type f | wc -l)" -eq 0 ]; then
             echo "No .pkg or eboot.bin produced. Check Makefile output above."
             exit 1
           fi
