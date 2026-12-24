@@ -485,49 +485,15 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
     final info = _info;
     if (info == null) return;
 
-    final texObj = obj.classId == 213 ? _findMatchingTextureForSprite(obj) : (obj.classId == 28 ? obj : null);
-    if (texObj != null) {
-      _ensureThumb(texObj);
-      final png = _thumbCache[texObj.pathId];
-      if (png != null) {
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            width: size,
-            height: size,
-            color: const Color(0xFF1F2937),
-            child: Image.memory(
-              png,
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => Icon(
-                Icons.broken_image_rounded,
-                color: Colors.white54,
-                size: size * 0.5,
-              ),
-            ),
-          ),
-        );
-      }
-      if (_thumbPending.contains(texObj.pathId)) {
-        return Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1F2937),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: const Center(
-            child: SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ),
-        );
+    if (obj.classId == 213) {
+      final linked = _findMatchingTextureForSprite(obj);
+      if (linked != null) {
+        _openObject(linked);
+        return;
       }
     }
-    if (false) {
+
+    if (obj.classId == 28) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => _TextureViewerPage(
@@ -810,13 +776,49 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
   }
 
   Widget _buildThumb(UnityObjectEntry obj, {double size = 48}) {
-    final linkedTex = obj.classId == 213 ? _findMatchingTextureForSprite(obj) : null;
-    if (obj.classId == 28 || linkedTex != null) {
-      final target = linkedTex ?? obj;
-      if (target != obj) {
-        _openObject(target);
-        return;
+    final texObj = obj.classId == 213 ? _findMatchingTextureForSprite(obj) : (obj.classId == 28 ? obj : null);
+    if (texObj != null) {
+      _ensureThumb(texObj);
+      final png = _thumbCache[texObj.pathId];
+      if (png != null) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: size,
+            height: size,
+            color: const Color(0xFF1F2937),
+            child: Image.memory(
+              png,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => Icon(
+                Icons.broken_image_rounded,
+                color: Colors.white54,
+                size: size * 0.5,
+              ),
+            ),
+          ),
+        );
       }
+      if (_thumbPending.contains(texObj.pathId)) {
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1F2937),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Center(
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        );
+      }
+    }
+    if (false) {
       _ensureThumb(obj);
       final png = _thumbCache[obj.pathId];
       if (png != null) {
