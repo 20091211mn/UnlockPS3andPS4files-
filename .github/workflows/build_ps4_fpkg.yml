@@ -54,6 +54,7 @@ jobs:
           TITLE_NAME: ${{ inputs.title_name }}
           TITLE_ID: ${{ inputs.title_id }}
           ASSETS_URL: ${{ inputs.assets_url }}
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
         run: |
           export PATH="$OO_PS4_TOOLCHAIN/bin/linux:$PATH"
 
