@@ -82,22 +82,45 @@ class _AssetLabPageState extends State<AssetLabPage>
   static const List<int> _srMpeg1 = [44100, 48000, 32000, 0];
 
   Uint8List _cleanFsb5Mp3(Uint8List data) {
+    final counts = <int, int>{};
+    final n = data.length;
+    for (int i = 0; i + 4 <= n; i++) {
+      if (data[i] == 0xFF && (data[i + 1] & 0xFE) == 0xFA) {
+        final brIdx = (data[i + 2] >> 4) & 0xF;
+        final srIdx = (data[i + 2] >> 2) & 3;
+        if (brIdx >= 1 && brIdx <= 14 && srIdx < 3) {
+          final key = (data[i + 1] << 4) | srIdx;
+          counts[key] = (counts[key] ?? 0) + 1;
+        }
+      }
+    }
+    if (counts.isEmpty) return Uint8List(0);
+
+    int bestKey = 0;
+    int bestCount = -1;
+    counts.forEach((k, v) {
+      if (v > bestCount) {
+        bestCount = v;
+        bestKey = k;
+      }
+    });
+    final b1Target = (bestKey >> 4) & 0xFF;
+    final srTarget = bestKey & 0xF;
+    final sr = _srMpeg1[srTarget];
+
     final out = BytesBuilder(copy: false);
     int i = 0;
-    final n = data.length;
     while (i + 4 <= n) {
-      if (data[i] == 0xFF && (data[i + 1] & 0xFE) == 0xFA) {
-        final br = _brMpeg1L3[(data[i + 2] >> 4) & 0xF] * 1000;
-        final sr = _srMpeg1[(data[i + 2] >> 2) & 3];
+      if (data[i] == 0xFF && data[i + 1] == b1Target) {
+        final brIdx = (data[i + 2] >> 4) & 0xF;
+        final srIdx = (data[i + 2] >> 2) & 3;
         final pad = (data[i + 2] >> 1) & 1;
-        if (br > 0 && sr > 0) {
+        if (srIdx == srTarget && brIdx >= 1 && brIdx <= 14) {
+          final br = _brMpeg1L3[brIdx] * 1000;
           final fsz = (144 * br) ~/ sr + pad;
           if (i + fsz <= n) {
             out.add(Uint8List.sublistView(data, i, i + fsz));
             i += fsz;
-            while (i < n && data[i] == 0x00) {
-              i++;
-            }
             continue;
           }
         }
