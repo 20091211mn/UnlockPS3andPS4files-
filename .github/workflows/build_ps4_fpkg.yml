@@ -71,9 +71,9 @@ jobs:
           fi
           echo "Using sample: $SAMPLE" 
 
-          mkdir -p hello_world/hello_world/x64/Debug out_pkg
-          cp -r "$SAMPLE"/. hello_world/
-          cd hello_world
+          mkdir -p out_pkg
+          OUT_DIR=$(realpath out_pkg)
+          cd "$SAMPLE"
           mkdir -p hello_world/x64/Debug
 
           if [ -n "$ASSETS_URL" ]; then
@@ -97,16 +97,16 @@ jobs:
           echo "Built files:"
           find . -maxdepth 3 \( -name "*.pkg" -o -name "eboot.bin" -o -name "param.sfo" \) -exec ls -lh {} \;
 
-          find . -maxdepth 3 -name "*.pkg" -exec cp {} ../out_pkg/ \;
-          find . -maxdepth 3 -name "eboot.bin" -exec cp {} ../out_pkg/ \;
-          find . -maxdepth 3 -name "param.sfo" -exec cp {} ../out_pkg/ \;
+          find . -maxdepth 3 -name "*.pkg" -exec cp {} "$OUT_DIR"/ \;
+          find . -maxdepth 3 -name "eboot.bin" -exec cp {} "$OUT_DIR"/ \;
+          find . -maxdepth 3 -name "param.sfo" -exec cp {} "$OUT_DIR"/ \;
 
           if [ "$(find ../out_pkg -type f | wc -l)" -eq 0 ]; then
             echo "No .pkg or eboot.bin produced. Check Makefile output above."
             exit 1
           fi
 
-          cat << INFO > ../out_pkg/BUILD_INFO.txt
+          cat << INFO > "$OUT_DIR"/BUILD_INFO.txt
           Title: $TITLE_NAME
           Title ID: $TITLE_ID
           Toolchain: OpenOrbis PS4 Toolchain v0.5.4
