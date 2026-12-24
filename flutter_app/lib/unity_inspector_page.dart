@@ -193,6 +193,80 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
     return cleaned.isEmpty ? 'asset' : cleaned;
   }
 
+
+  String _explainType(int classId) {
+    switch (classId) {
+      case 28:
+        return 'صورة حقيقية مخزنة داخل اللعبة (خامات الجدران، الشخصيات، الشعارات، والأزرار). يمكنك عرضها وحفظها كـ PNG.';
+      case 213:
+        return 'إطار واجهة (Sprite) لا يخزّن بكسلات جديدة، بل يقتطع جزءاً من صورة Texture2D لعرضه في القوائم والواجهات.';
+      case 43:
+        return 'مجسم ثلاثي الأبعاد (Mesh) يحتوي على النقاط والمثلثات لشخصيات وأبواب وأغراض اللعبة. يمكنك تدويره وتصديره كـ OBJ.';
+      case 48:
+        return 'كود شيدر (Shader) يعمل على كرت الشاشة للتحكم في الإضاءة والظلال والألوان والشفافية.';
+      case 21:
+        return 'خامة (Material) تربط بين الشيدر والصور والألوان لتحديد الشكل النهائي للمجسم.';
+      case 115:
+        return 'مرجع كود (MonoScript) يربط عناصر اللعبة بكلاس برمجي داخل ملف Assembly-CSharp.dll. الكود نفسه موجود في ملف الـ DLL.';
+      case 128:
+        return 'ملف خط (Font) يُستخدم لكتابة النصوص والقوائم داخل اللعبة. قد يحتوي بداخله على خط TTF/OTF قابل للاستخراج.';
+      case 83:
+        return 'ملف صوتي (AudioClip) يحتوي على مؤثر صوتي أو موسيقى داخل اللعبة (غالباً FSB أو OGG أو WAV).';
+      case 49:
+        return 'ملف نصي (TextAsset) يحتوي على إعدادات أو حوارات أو بيانات نصية.';
+      default:
+        return 'بيانات داخلية لمحرك Unity تُستخدم لتنظيم وتشغيل المشهد.';
+    }
+  }
+
+  UnityObjectEntry? _findMatchingTextureForSprite(UnityObjectEntry sprite) {
+    final info = _info;
+    if (info == null || sprite.classId != 213) return null;
+    final sn = sprite.name.toLowerCase();
+    if (sn.isEmpty) return null;
+    for (final o in info.objects) {
+      if (o.classId == 28 && o.name.toLowerCase() == sn) return o;
+    }
+    return null;
+  }
+
+  String _parseMonoScriptSummary(Uint8List bytes, bool isBigEndian) {
+    final bd = ByteData.sublistView(bytes);
+    final e = isBigEndian ? Endian.big : Endian.little;
+    int p = 0;
+    String readStr() {
+      if (p + 4 > bytes.length) return '';
+      final l = bd.getInt32(p, e);
+      p += 4;
+      if (l < 0 || l > 512 || p + l > bytes.length) return '';
+      final s = String.fromCharCodes(bytes.sublist(p, p + l).where((c) => c >= 32 && c < 127));
+      p = (p + l + 3) & ~3;
+      return s;
+    }
+    final scriptName = readStr();
+    if (p + 4 <= bytes.length) p += 4; // m_ExecutionOrder
+    if (p + 16 <= bytes.length) p += 16; // m_PropertiesHash
+    final className = readStr();
+    final ns = readStr();
+    final asm = readStr();
+    return 'اسم السكربت: $scriptName\n'
+        'اسم الكلاس: ${className.isEmpty ? scriptName : className}\n'
+        'المساحة (Namespace): ${ns.isEmpty ? "بدون (Global)" : ns}\n'
+        'ملف الكود (Assembly): ${asm.isEmpty ? "غير محدد" : asm}\n\n'
+        'ملاحظة: لرؤية الدوال البرمجية داخل هذا السكربت افتح ملف Assembly-CSharp.dll من الصفحة الرئيسية.';
+  }
+
+  Uint8List? _extractEmbeddedFontBytes(Uint8List bytes) {
+    // Look for TTF (00 01 00 00) or OTF (OTTO) header inside Unity Font object
+    for (int i = 0; i + 16 < bytes.length; i++) {
+      if ((bytes[i] == 0x00 && bytes[i + 1] == 0x01 && bytes[i + 2] == 0x00 && bytes[i + 3] == 0x00) ||
+          (bytes[i] == 0x4F && bytes[i + 1] == 0x54 && bytes[i + 2] == 0x54 && bytes[i + 3] == 0x4F)) {
+        return bytes.sublist(i);
+      }
+    }
+    return null;
+  }
+
   Color _classColor(int classId) {
     switch (classId) {
       case 28:
@@ -411,7 +485,49 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
     final info = _info;
     if (info == null) return;
 
-    if (obj.classId == 28) {
+    final texObj = obj.classId == 213 ? _findMatchingTextureForSprite(obj) : (obj.classId == 28 ? obj : null);
+    if (texObj != null) {
+      _ensureThumb(texObj);
+      final png = _thumbCache[texObj.pathId];
+      if (png != null) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: size,
+            height: size,
+            color: const Color(0xFF1F2937),
+            child: Image.memory(
+              png,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => Icon(
+                Icons.broken_image_rounded,
+                color: Colors.white54,
+                size: size * 0.5,
+              ),
+            ),
+          ),
+        );
+      }
+      if (_thumbPending.contains(texObj.pathId)) {
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1F2937),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Center(
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        );
+      }
+    }
+    if (false) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => _TextureViewerPage(
@@ -554,10 +670,43 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${obj.arabicType} (${obj.typeName}) • ID: ${obj.pathId} • ${_formatSize(obj.byteSize)}',
+                  '${obj.arabicType} • ID: ${obj.pathId} • ${_formatSize(obj.byteSize)}',
                   style: const TextStyle(color: Colors.white70, fontSize: 13),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0E1420),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _explainType(obj.classId),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (obj.classId == 128) ...[
+                  FilledButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      final raw = await _withRaf((raf) => _readRawObject(raf, info, obj));
+                      final fontBytes = _extractEmbeddedFontBytes(raw);
+                      if (fontBytes != null) {
+                        final isOtf = fontBytes[0] == 0x4F;
+                        await _saveObjectBytes(
+                          '${_sanitizeName(obj.displayName)}.${isOtf ? "otf" : "ttf"}',
+                          fontBytes,
+                        );
+                      } else {
+                        await _saveObjectBytes('${_sanitizeName(obj.displayName)}.font.bin', raw);
+                      }
+                    },
+                    icon: const Icon(Icons.font_download_rounded),
+                    label: const Text('استخراج الخط الحقيقي (TTF / OTF)'),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 FilledButton.icon(
                   onPressed: () {
                     Navigator.pop(ctx);
@@ -593,6 +742,21 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
     final bytes = await _withRaf((raf) => _readRawObject(raf, info, obj, maxBytes: 4096));
     if (!mounted) return;
 
+    if (obj.classId == 115) {
+      final summary = _parseMonoScriptSummary(bytes, info.isBigEndian);
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: Text(obj.displayName),
+            content: SelectableText(summary, style: const TextStyle(fontSize: 13, height: 1.5)),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
+          ),
+        ),
+      );
+      return;
+    }
     final isTextLike = obj.classId == 49 || obj.classId == 48;
     String content;
     if (isTextLike) {
@@ -646,7 +810,13 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
   }
 
   Widget _buildThumb(UnityObjectEntry obj, {double size = 48}) {
-    if (obj.classId == 28) {
+    final linkedTex = obj.classId == 213 ? _findMatchingTextureForSprite(obj) : null;
+    if (obj.classId == 28 || linkedTex != null) {
+      final target = linkedTex ?? obj;
+      if (target != obj) {
+        _openObject(target);
+        return;
+      }
       _ensureThumb(obj);
       final png = _thumbCache[obj.pathId];
       if (png != null) {
@@ -1071,7 +1241,7 @@ class _TextureViewerPageState extends State<_TextureViewerPage> {
                               padding: const EdgeInsets.all(24),
                               child: Text(
                                 tex == null
-                                    ? 'تعذر قراءة ترويسة الصورة من هذا الملف.'
+                                    ? 'هذه صورة خط ديناميكية (0×0) تُولَّد وقت التشغيل من ملف الخط، وليست صورة ثابتة مخزّنة داخل الملف.'
                                     : 'صيغة الصورة (${tex.formatName}) غير مدعومة حالياً للعرض المباشر.\nيمكنك حفظ الملف الخام بالأسفل.',
                                 textAlign: TextAlign.center,
                               ),
