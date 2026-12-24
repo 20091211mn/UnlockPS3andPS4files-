@@ -1,3 +1,4 @@
+import 'asset_lab_page.dart';
 import 'fps_3d_viewer_page.dart';
 import 'dart:io';
 import 'dart:math';
@@ -223,7 +224,7 @@ class _ControllerTestPageState extends State<ControllerTestPage> {
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => const Fps3dViewerPage(),
+                  builder: (_) => const AssetLabPage(),
                 ),
               );
             },
