@@ -1,5 +1,6 @@
 import 'dotnet_dll_page.dart';
 import 'porting_report_page.dart';
+import 'controller_test_page.dart';
 import 'unity_inspector_page.dart';
 import 'unity_assets.dart';
 import 'settings_page.dart';
@@ -635,6 +636,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: OutlinedButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const CloudUnityPage()),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const ControllerTestPage()),
+                ),
+                icon: const Icon(Icons.sports_esports_rounded),
+                label: Text(_settings.tr('Bluetooth Controller Test Lab', 'مختبر التحكم (ذراع بلوتوث)')),
+              ),
                     ),
                     icon: const Icon(Icons.cloud_sync_rounded, size: 18),
                     label: Text(_settings.tr('Unity Cloud Extractor (UnityPy + DLL)', 'مستخرج Unity السحابي (UnityPy + DLL)')),
