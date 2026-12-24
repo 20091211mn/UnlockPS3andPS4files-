@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,25 +16,55 @@ class AssetLabPage extends StatefulWidget {
 class _AssetLabPageState extends State<AssetLabPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
+  final AudioPlayer _player = AudioPlayer();
+
   final List<String> _images = [];
   final List<String> _meshes = [];
+  final List<String> _audio = [];
   final List<String> _scripts = [];
+
   String _folderLabel = '';
   bool _scanning = false;
   String? _status;
 
+  String? _currentAudioPath;
+  bool _isPlaying = false;
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+
   static const _imgExts = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'};
   static const _meshExts = {'.obj'};
+  static const _audioExts = {'.mp3', '.wav', '.ogg', '.m4a', '.aac'};
   static const _codeExts = {'.cs', '.shader', '.txt', '.json', '.xml', '.md'};
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
+    _player.onPlayerStateChanged.listen((s) {
+      if (!mounted) return;
+      setState(() => _isPlaying = s == PlayerState.playing);
+    });
+    _player.onPositionChanged.listen((d) {
+      if (!mounted) return;
+      setState(() => _pos = d);
+    });
+    _player.onDurationChanged.listen((d) {
+      if (!mounted) return;
+      setState(() => _dur = d);
+    });
+    _player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _pos = Duration.zero;
+      });
+    });
   }
 
   @override
   void dispose() {
+    _player.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -44,6 +76,97 @@ class _AssetLabPageState extends State<AssetLabPage>
 
   String _name(String path) => path.split(Platform.pathSeparator).last;
 
+  Future<List<String>> _extractFsb5Mp3(String resourcePath) async {
+    final out = <String>[];
+    final bytes = await File(resourcePath).readAsBytes();
+    final bd = ByteData.sublistView(bytes);
+    final base = _name(resourcePath).replaceAll(RegExp(r'\.[^.]+$'), '');
+    final tempDir = Directory(
+      '${Directory.systemTemp.path}/fsb5_$base',
+    );
+    await tempDir.create(recursive: true);
+
+    int off = 0;
+    int idx = 0;
+    while (off + 60 <= bytes.length) {
+      final isFsb5 = bytes[off] == 0x46 &&
+          bytes[off + 1] == 0x53 &&
+          bytes[off + 2] == 0x42 &&
+          bytes[off + 3] == 0x35;
+      if (!isFsb5) break;
+
+      final shSz = bd.getUint32(off + 12, Endian.little);
+      final ntSz = bd.getUint32(off + 16, Endian.little);
+      final dSz = bd.getUint32(off + 20, Endian.little);
+      final mode = bd.getUint32(off + 24, Endian.little);
+      final payloadStart = off + 60 + shSz + ntSz;
+      final payloadEnd = payloadStart + dSz;
+
+      if (mode == 11 && payloadEnd <= bytes.length && dSz > 4) {
+        final mp3Path =
+            '${tempDir.path}/${base}_${idx.toString().padLeft(3, '0')}.mp3';
+        await File(mp3Path).writeAsBytes(
+          Uint8List.sublistView(bytes, payloadStart, payloadEnd),
+          flush: true,
+        );
+        out.add(mp3Path);
+        idx++;
+      }
+
+      int next = -1;
+      for (int i = payloadEnd; i + 4 <= bytes.length; i++) {
+        if (bytes[i] == 0x46 &&
+            bytes[i + 1] == 0x53 &&
+            bytes[i + 2] == 0x42 &&
+            bytes[i + 3] == 0x35) {
+          next = i;
+          break;
+        }
+      }
+      if (next == -1) break;
+      off = next;
+    }
+    return out;
+  }
+
+  Future<void> _playAudio(String path) async {
+    try {
+      if (_currentAudioPath == path && _isPlaying) {
+        await _player.pause();
+        return;
+      }
+      if (_currentAudioPath == path && !_isPlaying && _pos > Duration.zero) {
+        await _player.resume();
+        return;
+      }
+      setState(() {
+        _currentAudioPath = path;
+        _pos = Duration.zero;
+        _dur = Duration.zero;
+        _status = null;
+      });
+      await _player.stop();
+      await _player.play(DeviceFileSource(path));
+    } catch (e) {
+      setState(() => _status = 'Audio play error: $e');
+    }
+  }
+
+  Future<void> _stopAudio() async {
+    await _player.stop();
+    if (!mounted) return;
+    setState(() {
+      _isPlaying = false;
+      _pos = Duration.zero;
+    });
+  }
+
+  String _fmtDur(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
   Future<void> _pickFolder() async {
     try {
       final dirPath = await FilePicker.platform.getDirectoryPath();
@@ -53,13 +176,16 @@ class _AssetLabPageState extends State<AssetLabPage>
         _status = null;
         _images.clear();
         _meshes.clear();
+        _audio.clear();
         _scripts.clear();
         _folderLabel = _name(dirPath);
       });
 
       final imgs = <String>[];
       final meshes = <String>[];
+      final audios = <String>[];
       final scripts = <String>[];
+      int fsbExtracted = 0;
 
       try {
         await for (final ent
@@ -70,6 +196,12 @@ class _AssetLabPageState extends State<AssetLabPage>
             imgs.add(ent.path);
           } else if (_meshExts.contains(e)) {
             meshes.add(ent.path);
+          } else if (_audioExts.contains(e)) {
+            audios.add(ent.path);
+          } else if (e == '.resource') {
+            final extracted = await _extractFsb5Mp3(ent.path);
+            audios.addAll(extracted);
+            fsbExtracted += extracted.length;
           } else if (_codeExts.contains(e)) {
             scripts.add(ent.path);
           }
@@ -80,13 +212,18 @@ class _AssetLabPageState extends State<AssetLabPage>
 
       imgs.sort();
       meshes.sort();
+      audios.sort();
       scripts.sort();
 
       setState(() {
         _images.addAll(imgs);
         _meshes.addAll(meshes);
+        _audio.addAll(audios);
         _scripts.addAll(scripts);
         _scanning = false;
+        if (fsbExtracted > 0) {
+          _status = 'Extracted $fsbExtracted MP3 file(s) from .resource (FSB5).';
+        }
       });
     } catch (e) {
       setState(() {
@@ -104,6 +241,7 @@ class _AssetLabPageState extends State<AssetLabPage>
       );
       if (res == null) return;
 
+      setState(() => _scanning = true);
       int added = 0;
       for (final f in res.files) {
         final p = f.path;
@@ -115,6 +253,17 @@ class _AssetLabPageState extends State<AssetLabPage>
         } else if (_meshExts.contains(e) && !_meshes.contains(p)) {
           _meshes.add(p);
           added++;
+        } else if (_audioExts.contains(e) && !_audio.contains(p)) {
+          _audio.add(p);
+          added++;
+        } else if (e == '.resource') {
+          final extracted = await _extractFsb5Mp3(p);
+          for (final mp3 in extracted) {
+            if (!_audio.contains(mp3)) {
+              _audio.add(mp3);
+              added++;
+            }
+          }
         } else if (_codeExts.contains(e) && !_scripts.contains(p)) {
           _scripts.add(p);
           added++;
@@ -122,12 +271,16 @@ class _AssetLabPageState extends State<AssetLabPage>
       }
 
       setState(() {
+        _scanning = false;
         _status = added > 0
-            ? 'Added $added file(s).'
-            : 'No supported files (.png/.jpg/.obj/.cs/.shader/.txt).';
+            ? 'Added $added item(s).'
+            : 'No supported files (.png/.jpg/.obj/.mp3/.wav/.ogg/.resource/.cs/.shader).';
       });
     } catch (e) {
-      setState(() => _status = 'File pick error: $e');
+      setState(() {
+        _scanning = false;
+        _status = 'File pick error: $e';
+      });
     }
   }
 
@@ -227,6 +380,50 @@ class _AssetLabPageState extends State<AssetLabPage>
     );
   }
 
+  Widget _buildAudioTab() {
+    if (_audio.isEmpty) {
+      return _emptyState(
+        'اختر مجلد Audio_MP3 أو ملفات MP3 / WAV / OGG أو حتى ملفات .resource مباشرةً لتشغيلها هنا.',
+        Icons.audiotrack,
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(8),
+      itemCount: _audio.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (ctx, i) {
+        final path = _audio[i];
+        final active = _currentAudioPath == path;
+        return ListTile(
+          leading: CircleAvatar(
+            backgroundColor:
+                active ? const Color(0xFF2563EB) : const Color(0xFF1F2937),
+            child: Icon(
+              active && _isPlaying ? Icons.pause : Icons.play_arrow,
+              color: Colors.white,
+            ),
+          ),
+          title: Text(
+            _name(path),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontWeight: active ? FontWeight.bold : FontWeight.normal,
+              color: active ? const Color(0xFF93C5FD) : null,
+            ),
+          ),
+          subtitle: Text(
+            path,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11),
+          ),
+          onTap: () => _playAudio(path),
+        );
+      },
+    );
+  }
+
   Widget _buildMeshesTab() {
     if (_meshes.isEmpty) {
       return _emptyState(
@@ -243,7 +440,12 @@ class _AssetLabPageState extends State<AssetLabPage>
         return ListTile(
           leading: const Icon(Icons.view_in_ar, color: Color(0xFF4ADE80)),
           title: Text(_name(path), maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+          subtitle: Text(
+            path,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11),
+          ),
           trailing: const Icon(Icons.chevron_left),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => _RealObjViewerPage(path: path)),
@@ -269,13 +471,69 @@ class _AssetLabPageState extends State<AssetLabPage>
         return ListTile(
           leading: const Icon(Icons.code, color: Color(0xFF60A5FA)),
           title: Text(_name(path), maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+          subtitle: Text(
+            path,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11),
+          ),
           trailing: const Icon(Icons.chevron_left),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => _RealCodeViewerPage(path: path)),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildMiniPlayer() {
+    if (_currentAudioPath == null) return const SizedBox.shrink();
+    final maxMs = _dur.inMilliseconds > 0 ? _dur.inMilliseconds.toDouble() : 1.0;
+    final valMs = _pos.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
+    return Container(
+      color: const Color(0xFF161B22),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.music_note, color: Color(0xFF60A5FA), size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _name(_currentAudioPath!),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              ),
+              Text(
+                '${_fmtDur(_pos)} / ${_fmtDur(_dur)}',
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+              IconButton(
+                icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
+                color: Colors.white,
+                onPressed: () => _playAudio(_currentAudioPath!),
+              ),
+              IconButton(
+                icon: const Icon(Icons.stop),
+                color: Colors.white70,
+                onPressed: _stopAudio,
+              ),
+            ],
+          ),
+          Slider(
+            value: valMs,
+            min: 0,
+            max: maxMs,
+            onChanged: (v) async {
+              await _player.seek(Duration(milliseconds: v.round()));
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -298,8 +556,10 @@ class _AssetLabPageState extends State<AssetLabPage>
         ],
         bottom: TabBar(
           controller: _tabs,
+          isScrollable: true,
           tabs: [
             Tab(icon: const Icon(Icons.image), text: 'صور (${_images.length})'),
+            Tab(icon: const Icon(Icons.audiotrack), text: 'صوت (${_audio.length})'),
             Tab(icon: const Icon(Icons.view_in_ar), text: '3D (${_meshes.length})'),
             Tab(icon: const Icon(Icons.code), text: 'أكواد (${_scripts.length})'),
           ],
@@ -323,11 +583,13 @@ class _AssetLabPageState extends State<AssetLabPage>
               controller: _tabs,
               children: [
                 _buildImagesTab(),
+                _buildAudioTab(),
                 _buildMeshesTab(),
                 _buildScriptsTab(),
               ],
             ),
           ),
+          _buildMiniPlayer(),
         ],
       ),
     );
@@ -576,7 +838,12 @@ class _RealObjViewerPageState extends State<_RealObjViewerPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Text(_error!, style: const TextStyle(color: Colors.white70)))
+              ? Center(
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                )
               : Column(
                   children: [
                     Expanded(
@@ -607,14 +874,16 @@ class _RealObjViewerPageState extends State<_RealObjViewerPage> {
                               top: 10,
                               left: 10,
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 6),
                                 decoration: BoxDecoration(
                                   color: const Color(0xAA000000),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
                                   'Verts: $_vertCount | Tris: ${_tris.length} | ${_walkMode ? "Walk" : "Orbit"}',
-                                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 12),
                                 ),
                               ),
                             ),
@@ -624,7 +893,8 @@ class _RealObjViewerPageState extends State<_RealObjViewerPage> {
                     ),
                     Container(
                       color: const Color(0xFF161B22),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
                       child: _walkMode
                           ? Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -646,24 +916,30 @@ class _RealObjViewerPageState extends State<_RealObjViewerPage> {
                                   icon: const Icon(Icons.arrow_forward),
                                 ),
                                 IconButton(
-                                  onPressed: () => setState(() => _camY += 0.4),
-                                  icon: const Icon(Icons.keyboard_double_arrow_up),
+                                  onPressed: () =>
+                                      setState(() => _camY += 0.4),
+                                  icon: const Icon(
+                                      Icons.keyboard_double_arrow_up),
                                 ),
                                 IconButton(
-                                  onPressed: () => setState(() => _camY -= 0.4),
-                                  icon: const Icon(Icons.keyboard_double_arrow_down),
+                                  onPressed: () =>
+                                      setState(() => _camY -= 0.4),
+                                  icon: const Icon(
+                                      Icons.keyboard_double_arrow_down),
                                 ),
                               ],
                             )
                           : Row(
                               children: [
-                                const Text('تقريب', style: TextStyle(color: Colors.white70)),
+                                const Text('تقريب',
+                                    style: TextStyle(color: Colors.white70)),
                                 Expanded(
                                   child: Slider(
                                     value: _dist,
                                     min: 1.5,
                                     max: 14.0,
-                                    onChanged: (v) => setState(() => _dist = v),
+                                    onChanged: (v) =>
+                                        setState(() => _dist = v),
                                   ),
                                 ),
                               ],
@@ -733,7 +1009,8 @@ class _RealObjPainter extends CustomPainter {
       final n = (t[1] - t[0]).cross(t[2] - t[0]).norm();
       final lum = 0.30 + 0.70 * n.dot(light).abs().clamp(0.0, 1.0);
       final v = (lum * 220).round().clamp(30, 240);
-      list.add(_ObjProj(pr(a), pr(b), pr(c), (a.z + b.z + c.z) / 3.0, Color.fromARGB(255, v, v, v)));
+      list.add(_ObjProj(pr(a), pr(b), pr(c), (a.z + b.z + c.z) / 3.0,
+          Color.fromARGB(255, v, v, v)));
     }
     list.sort((x, y) => y.z.compareTo(x.z));
 
