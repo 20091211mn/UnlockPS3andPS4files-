@@ -166,7 +166,32 @@ jobs:
                                   counts[t] += 1
                       except Exception:
                           pass
-          print("Extraction counts:", counts)
+          import struct as _st
+fsb_total = 0
+for _root, _, _files in os.walk(in_dir):
+    for _fn in sorted(_files):
+        if not _fn.lower().endswith(".resource"):
+            continue
+        _fp = os.path.join(_root, _fn)
+        _base = os.path.splitext(_fn)[0]
+        _buf = open(_fp, "rb").read()
+        _off = 0
+        _idx = 0
+        while _off + 60 <= len(_buf) and _buf[_off:_off+4] == b"FSB5":
+            _ver, _ns, _sh, _nt, _ds, _mode = _st.unpack_from("<IIIIII", _buf, _off + 4)
+            _ps = _off + 60 + _sh + _nt
+            _pe = _ps + _ds
+            if _mode == 11 and _pe <= len(_buf) and _ds > 4:
+                with open(os.path.join(out_dir, "Audio", f"{_base}_{_idx:03d}.mp3"), "wb") as _af:
+                    _af.write(_buf[_ps:_pe])
+                _idx += 1
+                fsb_total += 1
+            _nxt = _buf.find(b"FSB5", _pe)
+            if _nxt == -1:
+                break
+            _off = _nxt
+counts["Audio_FSB5_MP3"] = fsb_total
+print("Extraction counts:", counts)
           with open(os.path.join(out_dir, "REPORT.txt"), "w", encoding="utf-8") as f:
               f.write("PS3 Unity Extraction Report\n")
               for k, v in counts.items():
