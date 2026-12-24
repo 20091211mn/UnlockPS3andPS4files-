@@ -7,6 +7,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'unity_assets.dart';
+import 'ps3_rsx_utils.dart';
+import 'unity_audio_parser.dart';
+import 'unity_mesh_parser.dart';
+import 'unity_mesh_viewer_page.dart';
 import 'unity_texture_decoder.dart';
 
 enum _SortMode { pathId, name, sizeDesc }
@@ -452,6 +456,75 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
           ),
         ),
       );
+      return;
+    }
+
+    if (obj.classId == 43) {
+      _withRaf((raf) async {
+        final fileLen = await raf.length();
+        var mesh = await UnityMeshParser.parseFromFile(raf, obj.offset, obj.byteSize, info.isBigEndian);
+        if (mesh == null && info.dataOffset + obj.offset < fileLen) {
+          mesh = await UnityMeshParser.parseFromFile(raf, info.dataOffset + obj.offset, obj.byteSize, info.isBigEndian);
+        }
+        return mesh;
+      }).then((mesh) {
+        if (!mounted) return;
+        if (mesh != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => UnityMeshViewerPage(mesh: mesh)),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر فك هندسة هذا الـ Mesh؛ يمكنك حفظه كملف خام')),
+          );
+        }
+      });
+      return;
+    }
+
+    if (obj.classId == 83) {
+      _withRaf((raf) async {
+        final fileLen = await raf.length();
+        var clip = await UnityAudioParser.parseFromFile(raf, obj.offset, obj.byteSize, info.isBigEndian);
+        if (clip == null && info.dataOffset + obj.offset < fileLen) {
+          clip = await UnityAudioParser.parseFromFile(raf, info.dataOffset + obj.offset, obj.byteSize, info.isBigEndian);
+        }
+        return clip;
+      }).then((clip) {
+        if (!mounted || clip == null) return;
+        showModalBottomSheet<void>(
+          context: context,
+          builder: (ctx) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(clip.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    Text(
+                      'الصيغة: ${clip.formatLabel} (${clip.detectedExt}) • القنوات: ${clip.channels} • التردد: ${clip.frequency} Hz • المدة: ${clip.lengthSeconds.toStringAsFixed(1)} ث',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _saveObjectBytes('${_sanitizeName(clip.name)}${clip.detectedExt}', clip.audioBytes);
+                      },
+                      icon: const Icon(Icons.audiotrack_rounded),
+                      label: Text('حفظ الصوت (${clip.detectedExt})'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      });
       return;
     }
 
@@ -972,10 +1045,14 @@ class _TextureViewerPageState extends State<_TextureViewerPage> {
                 ),
               ),
             Expanded(
-              child: Container(
-                color: _bgColor,
-                width: double.infinity,
-                child: _loading
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_bgMode == 0)
+                    const CustomPaint(painter: CheckerboardPainter())
+                  else
+                    Container(color: _bgColor),
+                  _loading
                     ? const Center(child: CircularProgressIndicator())
                     : _png != null
                         ? InteractiveViewer(
@@ -1000,6 +1077,7 @@ class _TextureViewerPageState extends State<_TextureViewerPage> {
                               ),
                             ),
                           ),
+                ],
               ),
             ),
             SafeArea(

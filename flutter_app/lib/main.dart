@@ -1,3 +1,5 @@
+import 'dotnet_dll_page.dart';
+import 'porting_report_page.dart';
 import 'unity_inspector_page.dart';
 import 'unity_assets.dart';
 import 'settings_page.dart';
