@@ -636,14 +636,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: OutlinedButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const CloudUnityPage()),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const ControllerTestPage()),
-                ),
-                icon: const Icon(Icons.sports_esports_rounded),
-                label: Text(_settings.tr('Bluetooth Controller Test Lab', 'مختبر التحكم (ذراع بلوتوث)')),
-              ),
                     ),
                     icon: const Icon(Icons.cloud_sync_rounded, size: 18),
                     label: Text(_settings.tr('Unity Cloud Extractor (UnityPy + DLL)', 'مستخرج Unity السحابي (UnityPy + DLL)')),
@@ -849,6 +841,13 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: const Color(0xFF0F172A),
         title: Text(_settings.tr('PS3/PS4 Porting Lab', 'مختبر نقل PS3/PS4'), style: const TextStyle(fontWeight: FontWeight.bold)),
         actions: [
+            IconButton(
+              tooltip: _settings.tr('Bluetooth Controller Test Lab', 'مختبر التحكم (ذراع بلوتوث)'),
+              icon: const Icon(Icons.sports_esports_rounded),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const ControllerTestPage()),
+              ),
+            ),
           IconButton(
             tooltip: _settings.tr('Settings', 'الإعدادات'),
             icon: const Icon(Icons.settings_rounded),
