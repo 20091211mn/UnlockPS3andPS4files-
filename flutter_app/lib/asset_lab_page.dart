@@ -76,6 +76,37 @@ class _AssetLabPageState extends State<AssetLabPage>
 
   String _name(String path) => path.split(Platform.pathSeparator).last;
 
+  static const List<int> _brMpeg1L3 = [
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
+  ];
+  static const List<int> _srMpeg1 = [44100, 48000, 32000, 0];
+
+  Uint8List _cleanFsb5Mp3(Uint8List data) {
+    final out = BytesBuilder(copy: false);
+    int i = 0;
+    final n = data.length;
+    while (i + 4 <= n) {
+      if (data[i] == 0xFF && (data[i + 1] & 0xFE) == 0xFA) {
+        final br = _brMpeg1L3[(data[i + 2] >> 4) & 0xF] * 1000;
+        final sr = _srMpeg1[(data[i + 2] >> 2) & 3];
+        final pad = (data[i + 2] >> 1) & 1;
+        if (br > 0 && sr > 0) {
+          final fsz = (144 * br) ~/ sr + pad;
+          if (i + fsz <= n) {
+            out.add(Uint8List.sublistView(data, i, i + fsz));
+            i += fsz;
+            while (i < n && data[i] == 0x00) {
+              i++;
+            }
+            continue;
+          }
+        }
+      }
+      i++;
+    }
+    return out.toBytes();
+  }
+
   Future<List<String>> _extractFsb5Mp3(String resourcePath) async {
     final out = <String>[];
     final bytes = await File(resourcePath).readAsBytes();
@@ -105,11 +136,13 @@ class _AssetLabPageState extends State<AssetLabPage>
       if (mode == 11 && payloadEnd <= bytes.length && dSz > 4) {
         final mp3Path =
             '${tempDir.path}/${base}_${idx.toString().padLeft(3, '0')}.mp3';
-        await File(mp3Path).writeAsBytes(
+        final cleaned = _cleanFsb5Mp3(
           Uint8List.sublistView(bytes, payloadStart, payloadEnd),
-          flush: true,
         );
-        out.add(mp3Path);
+        if (cleaned.isNotEmpty) {
+          await File(mp3Path).writeAsBytes(cleaned, flush: true);
+          out.add(mp3Path);
+        }
         idx++;
       }
 
