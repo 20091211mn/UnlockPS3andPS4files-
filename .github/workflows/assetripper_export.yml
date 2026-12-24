@@ -26,6 +26,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Python and .NET
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
       - name: Prepare input Unity files
         env:
           INPUT_URL: ${{ inputs.input_url }}
@@ -46,56 +56,131 @@ jobs:
           echo "Input files ready:"
           ls -lh work_in | head -n 40
 
-      - name: Download latest AssetRipper (Linux x64)
+      - name: Try AssetRipper headless export
         run: |
           mkdir -p assetripper
           URL=$(curl -fsSL https://api.github.com/repos/AssetRipper/AssetRipper/releases/latest \
             | python3 -c "import sys, json; assets=json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in assets if 'linux_x64' in a['name'].lower()))")
-          echo "Downloading: $URL"
           curl -fL "$URL" -o ar_pkg
           case "$URL" in
             *.zip) unzip -q -o ar_pkg -d assetripper ;;
             *.tar.xz|*.tar.gz|*.tgz) tar -xf ar_pkg -C assetripper ;;
-            *) echo "Unknown archive format: $URL"; exit 1 ;;
           esac
           BIN=$(find assetripper -type f -name "AssetRipper.GUI.Free" | head -n 1)
-          if [ -z "$BIN" ]; then
-            echo "Could not find AssetRipper.GUI.Free binary"
-            ls -la assetripper
-            exit 1
-          fi
           chmod +x "$BIN"
-          echo "AR_BIN=$(realpath "$BIN")" >> "$GITHUB_ENV"
-
-      - name: Run AssetRipper headless export
-        run: |
           IN_DIR=$(realpath work_in)
           OUT_DIR=$(realpath work_out)
-          "$AR_BIN" --headless --port 8848 > ar.log 2>&1 &
+          "$BIN" --headless --port 8848 > ar.log 2>&1 &
           AR_PID=$!
-
-          echo "Waiting for AssetRipper server..."
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8848/ > /dev/null 2>&1; then
-              echo "AssetRipper is ready."
-              break
-            fi
+            curl -fsS http://127.0.0.1:8848/ > /dev/null 2>&1 && break
             sleep 1
           done
-
-          echo "Loading folder: $IN_DIR"
-          curl -fS -X POST "http://127.0.0.1:8848/LoadFolder" \
-            --data-urlencode "path=$IN_DIR" || true
-
-          echo "Exporting Unity project to: $OUT_DIR"
-          curl -fS -X POST "http://127.0.0.1:8848/Export/UnityProject" \
-            --data-urlencode "path=$OUT_DIR" || true
-
+          curl -sS -X POST "http://127.0.0.1:8848/LoadFolder" --data-urlencode "path=$IN_DIR" || true
+          curl -sS -X POST "http://127.0.0.1:8848/Export/UnityProject" --data-urlencode "path=$OUT_DIR" || true
           kill "$AR_PID" 2>/dev/null || true
-          echo "Exported contents:"
-          ls -lh "$OUT_DIR" | head -n 40
-          echo "AssetRipper log (tail):"
-          tail -n 40 ar.log || true
+          echo "AssetRipper output count: $(find "$OUT_DIR" -type f | wc -l)"
+
+      - name: Fallback UnityPy + ilspycmd full extraction
+        if: ${{ success() }}
+        run: |
+          if [ "$(find work_out -type f | wc -l)" -gt 0 ]; then
+            echo "AssetRipper already exported files, skipping fallback."
+            exit 0
+          fi
+          echo "AssetRipper hit a PS3 AnimationClip bug; running UnityPy + ilspycmd extractor..."
+          pip install -q UnityPy Pillow
+          dotnet tool install -g ilspycmd || true
+          export PATH="$PATH:$HOME/.dotnet/tools"
+
+          python3 - << 'PY'
+          import os, re, UnityPy
+
+          in_dir = "work_in"
+          out_dir = "work_out"
+          for sub in ("Textures", "Meshes", "Audio", "TextAssets", "Fonts", "Shaders"):
+              os.makedirs(os.path.join(out_dir, sub), exist_ok=True)
+
+          def safe(name):
+              s = re.sub(r'[\\/:*?"<>|]+', "_", str(name or "asset")).strip()
+              return s or "asset"
+
+          counts = {"Texture2D": 0, "Mesh": 0, "AudioClip": 0, "TextAsset": 0, "Font": 0, "Shader": 0}
+          for root, _, files in os.walk(in_dir):
+              for fn in files:
+                  if not fn.lower().endswith((".assets", ".sharedassets")):
+                      continue
+                  full = os.path.join(root, fn)
+                  print("Loading:", full)
+                  try:
+                      env = UnityPy.load(full)
+                  except Exception as e:
+                      print("Skip file:", full, e)
+                      continue
+                  for obj in env.objects:
+                      t = obj.type.name
+                      if t not in counts:
+                          continue
+                      try:
+                          data = obj.read()
+                          nm = safe(getattr(data, "m_Name", None) or getattr(data, "name", None) or f"{t}_{obj.path_id}")
+                          pid = obj.path_id
+                          if t == "Texture2D":
+                              img = data.image
+                              if img is not None:
+                                  img.save(os.path.join(out_dir, "Textures", f"{nm}_{pid}.png"))
+                                  counts[t] += 1
+                          elif t == "Mesh":
+                              obj_txt = data.export()
+                              if obj_txt:
+                                  with open(os.path.join(out_dir, "Meshes", f"{nm}_{pid}.obj"), "w", encoding="utf-8") as f:
+                                      f.write(obj_txt)
+                                  counts[t] += 1
+                          elif t == "AudioClip":
+                              samples = getattr(data, "samples", {}) or {}
+                              for sname, sbytes in samples.items():
+                                  with open(os.path.join(out_dir, "Audio", f"{safe(sname)}"), "wb") as f:
+                                      f.write(sbytes)
+                                  counts[t] += 1
+                          elif t == "TextAsset":
+                              raw = data.m_Script
+                              if isinstance(raw, str):
+                                  raw = raw.encode("utf-8", "ignore")
+                              with open(os.path.join(out_dir, "TextAssets", f"{nm}_{pid}.txt"), "wb") as f:
+                                  f.write(raw)
+                              counts[t] += 1
+                          elif t == "Font":
+                              fd = getattr(data, "m_FontData", None)
+                              if fd:
+                                  b = bytes(fd)
+                                  ext = ".otf" if b[:4] == b"OTTO" else ".ttf"
+                                  with open(os.path.join(out_dir, "Fonts", f"{nm}_{pid}{ext}"), "wb") as f:
+                                      f.write(b)
+                                  counts[t] += 1
+                          elif t == "Shader":
+                              st = getattr(data, "export", None)
+                              txt = st() if callable(st) else str(getattr(data, "m_Script", ""))
+                              if txt:
+                                  with open(os.path.join(out_dir, "Shaders", f"{nm}_{pid}.shader"), "w", encoding="utf-8") as f:
+                                      f.write(txt)
+                                  counts[t] += 1
+                      except Exception:
+                          pass
+          print("Extraction counts:", counts)
+          with open(os.path.join(out_dir, "REPORT.txt"), "w", encoding="utf-8") as f:
+              f.write("PS3 Unity Extraction Report\n")
+              for k, v in counts.items():
+                  f.write(f"{k}: {v}\n")
+          PY
+
+          DLL=$(find work_in -iname "Assembly-CSharp.dll" | head -n 1 || true)
+          if [ -n "$DLL" ]; then
+            echo "Decompiling $DLL..."
+            mkdir -p work_out/Scripts_CSharp
+            ilspycmd -p -o work_out/Scripts_CSharp "$DLL" || true
+          fi
+
+          echo "Final extracted file count: $(find work_out -type f | wc -l)"
 
       - name: Zip exported Unity project
         run: |
