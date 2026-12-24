@@ -1,3 +1,4 @@
+import 'fps_3d_viewer_page.dart';
 import 'dart:io';
 import 'dart:math';
 
@@ -216,6 +217,17 @@ class _ControllerTestPageState extends State<ControllerTestPage> {
         appBar: AppBar(
           title: Text('مختبر التحكم • النقاط: $_score'),
           actions: [
+          IconButton(
+            tooltip: '3D Map Explorer',
+            icon: const Icon(Icons.view_in_ar),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const Fps3dViewerPage(),
+                ),
+              );
+            },
+          ),
             IconButton(
               tooltip: 'وضع الكشاف (△)',
               icon: Icon(
