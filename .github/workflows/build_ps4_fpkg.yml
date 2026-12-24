@@ -43,8 +43,10 @@ jobs:
           curl -fL "$URL" -o toolchain.tar.gz
           echo "${EXPECTED}  toolchain.tar.gz" | sha256sum -c -
           mkdir -p "$HOME/openorbis"
-          tar -xf toolchain.tar.gz -C "$HOME/openorbis" --strip-components=1
-          echo "OO_PS4_TOOLCHAIN=$HOME/openorbis" >> "$GITHUB_ENV"
+          tar -xf toolchain.tar.gz -C "$HOME/openorbis"
+          TC_ROOT=$(dirname "$(find "$HOME/openorbis" -name "link.x" | head -n 1)")
+          echo "Detected OO_PS4_TOOLCHAIN=$TC_ROOT"
+          echo "OO_PS4_TOOLCHAIN=$TC_ROOT" >> "$GITHUB_ENV"
           ls -lh "$HOME/openorbis"
 
       - name: Build PS4 eboot.bin and FPKG
@@ -53,7 +55,6 @@ jobs:
           TITLE_ID: ${{ inputs.title_id }}
           ASSETS_URL: ${{ inputs.assets_url }}
         run: |
-          export OO_PS4_TOOLCHAIN="$HOME/openorbis"
           export PATH="$OO_PS4_TOOLCHAIN/bin/linux:$PATH"
 
           if [ ! -d "$OO_PS4_TOOLCHAIN/samples" ]; then
