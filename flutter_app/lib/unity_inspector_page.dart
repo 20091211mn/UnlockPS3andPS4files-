@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import 'unity_assets.dart';
 import 'ps3_rsx_utils.dart';
+import 'audio_preview_sheet.dart';
 import 'unity_audio_parser.dart';
 import 'unity_mesh_parser.dart';
 import 'unity_mesh_viewer_page.dart';
@@ -576,34 +577,9 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
         if (!mounted || clip == null) return;
         showModalBottomSheet<void>(
           context: context,
-          builder: (ctx) => Directionality(
-            textDirection: TextDirection.rtl,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(clip.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Text(
-                      'الصيغة: ${clip.formatLabel} (${clip.detectedExt}) • القنوات: ${clip.channels} • التردد: ${clip.frequency} Hz • المدة: ${clip.lengthSeconds.toStringAsFixed(1)} ث',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    const SizedBox(height: 14),
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _saveObjectBytes('${_sanitizeName(clip.name)}${clip.detectedExt}', clip.audioBytes);
-                      },
-                      icon: const Icon(Icons.audiotrack_rounded),
-                      label: Text('حفظ الصوت (${clip.detectedExt})'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          builder: (_) => AudioPreviewSheet(
+            clip: clip,
+            onSave: () => _saveObjectBytes('${_sanitizeName(clip.name)}${clip.detectedExt}', clip.audioBytes),
           ),
         );
       });
