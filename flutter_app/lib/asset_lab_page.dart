@@ -178,8 +178,22 @@ class _AssetLabPageState extends State<AssetLabPage>
         _dur = Duration.zero;
         _status = null;
       });
+      final f = File(path);
+      final bytes = await f.readAsBytes();
+      final isTinyStub = bytes.length < 512 &&
+          !(bytes.length >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) &&
+          !(bytes.length >= 3 && bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33);
+      if (isTinyStub) {
+        setState(() {
+          _status = 'هذا الملف مجرد رابط (${bytes.length} بايت) وليس صوتاً حقيقياً! افتح مجلد Audio_MP3_FIXED أو ملف .resource بدلاً منه.';
+        });
+        return;
+      }
+      final ext = _ext(path).isEmpty ? '.mp3' : _ext(path);
+      final cleanTmp = '${Directory.systemTemp.path}/asset_lab_play$ext';
+      await File(cleanTmp).writeAsBytes(bytes, flush: true);
       await _player.stop();
-      await _player.play(DeviceFileSource(path));
+      await _player.play(DeviceFileSource(cleanTmp));
     } catch (e) {
       setState(() => _status = 'Audio play error: $e');
     }
