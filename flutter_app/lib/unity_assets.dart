@@ -30,14 +30,18 @@ class UnityObjectEntry {
       case 48:
         return '.shader';
       case 43:
-        return '.mesh.bin';
+        return '.obj';
       case 28:
       case 213:
-        return '.tex.bin';
+        return '.png';
       case 83:
-        return '.audio.bin';
+        return '.mp3';
       case 128:
-        return '.font.bin';
+        return '.ttf';
+      case 115:
+        return '.cs';
+      case 21:
+        return '.mat.json';
       default:
         return '.bin';
     }

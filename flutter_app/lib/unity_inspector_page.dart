@@ -641,7 +641,7 @@ class _UnityInspectorPageState extends State<UnityInspectorPage> {
                           fontBytes,
                         );
                       } else {
-                        await _saveObjectBytes('${_sanitizeName(obj.displayName)}.font.bin', raw);
+                        await _saveObjectBytes('${_sanitizeName(obj.displayName)}.ttf', raw);
                       }
                     },
                     icon: const Icon(Icons.font_download_rounded),

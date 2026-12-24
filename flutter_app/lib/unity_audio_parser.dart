@@ -39,7 +39,7 @@ class UnityAudioParser {
     if (data.length >= 2 && data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) {
       return '.mp3';
     }
-    return '.audio.bin';
+    return '.mp3';
   }
 
   static String _formatLabel(String ext) {
@@ -55,7 +55,7 @@ class UnityAudioParser {
       case '.mp3':
         return 'MP3 Audio';
       default:
-        return 'Raw Audio Data';
+        return 'MP3 (External .resource)';
     }
   }
 
