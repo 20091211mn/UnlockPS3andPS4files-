@@ -56,12 +56,19 @@ jobs:
           export OO_PS4_TOOLCHAIN="$HOME/openorbis"
           export PATH="$OO_PS4_TOOLCHAIN/bin/linux:$PATH"
 
-          SAMPLE=$(find "$OO_PS4_TOOLCHAIN/samples" -maxdepth 2 -type d -name "hello_world" | head -n 1)
+          if [ ! -d "$OO_PS4_TOOLCHAIN/samples" ]; then
+            git clone --depth 1 --branch v0.5.4 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/openorbis_src" ||             git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git "$HOME/openorbis_src"
+            SAMPLES_DIR="$HOME/openorbis_src/samples"
+          else
+            SAMPLES_DIR="$OO_PS4_TOOLCHAIN/samples"
+          fi
+          SAMPLE=$(find "$SAMPLES_DIR" -maxdepth 3 -type d -name "hello_world" | head -n 1)
           if [ -z "$SAMPLE" ]; then
-            echo "Listing available OpenOrbis samples:"
-            find "$OO_PS4_TOOLCHAIN/samples" -maxdepth 2 -type d
+            echo "Available samples:"
+            find "$SAMPLES_DIR" -maxdepth 2 -type d
             exit 1
           fi
+          echo "Using sample: $SAMPLE" 
 
           mkdir -p ps4_build out_pkg
           cp -r "$SAMPLE"/. ps4_build/
