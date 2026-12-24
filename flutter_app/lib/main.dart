@@ -647,8 +647,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         MaterialPageRoute(
                           builder: (_) => UnityInspectorPage(
                             filePath: _pickedPath!,
-                            fileName: _pickedName ?? 'file.assets',
-                            settings: _settings,
                           ),
                         ),
                       ),
