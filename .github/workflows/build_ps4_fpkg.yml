@@ -71,9 +71,10 @@ jobs:
           fi
           echo "Using sample: $SAMPLE" 
 
-          mkdir -p ps4_build out_pkg
-          cp -r "$SAMPLE"/. ps4_build/
-          cd ps4_build
+          mkdir -p hello_world/hello_world/x64/Debug out_pkg
+          cp -r "$SAMPLE"/. hello_world/
+          cd hello_world
+          mkdir -p hello_world/x64/Debug
 
           if [ -n "$ASSETS_URL" ]; then
             echo "Downloading optional assets..."
@@ -86,7 +87,8 @@ jobs:
           # Customize Title ID / Name if build.sh / Makefile exists
           if [ -f Makefile ]; then
             make clean || true
-            make
+            mkdir -p hello_world/x64/Debug
+            make || make all
           elif [ -f build.sh ]; then
             chmod +x build.sh
             ./build.sh
