@@ -1,0 +1,110 @@
+name: Build PS4 Homebrew FPKG (OpenOrbis)
+
+on:
+  workflow_dispatch:
+    inputs:
+      title_name:
+        description: "PS4 App/Game Title"
+        required: false
+        type: string
+        default: "PS3toPS4 Port Lab"
+      title_id:
+        description: "9-char Title ID (e.g. BREW00001)"
+        required: false
+        type: string
+        default: "BREW00001"
+      assets_url:
+        description: "Optional direct URL to a ZIP of assets to bundle inside sce_app"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build_fpkg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld zip unzip curl python3
+
+      - name: Download and verify OpenOrbis PS4 Toolchain v0.5.4
+        run: |
+          URL="https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz"
+          EXPECTED="3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526"
+          curl -fL "$URL" -o toolchain.tar.gz
+          echo "${EXPECTED}  toolchain.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/openorbis"
+          tar -xf toolchain.tar.gz -C "$HOME/openorbis" --strip-components=1
+          echo "OO_PS4_TOOLCHAIN=$HOME/openorbis" >> "$GITHUB_ENV"
+          ls -lh "$HOME/openorbis"
+
+      - name: Build PS4 eboot.bin and FPKG
+        env:
+          TITLE_NAME: ${{ inputs.title_name }}
+          TITLE_ID: ${{ inputs.title_id }}
+          ASSETS_URL: ${{ inputs.assets_url }}
+        run: |
+          export OO_PS4_TOOLCHAIN="$HOME/openorbis"
+          export PATH="$OO_PS4_TOOLCHAIN/bin/linux:$PATH"
+
+          SAMPLE=$(find "$OO_PS4_TOOLCHAIN/samples" -maxdepth 2 -type d -name "hello_world" | head -n 1)
+          if [ -z "$SAMPLE" ]; then
+            echo "Listing available OpenOrbis samples:"
+            find "$OO_PS4_TOOLCHAIN/samples" -maxdepth 2 -type d
+            exit 1
+          fi
+
+          mkdir -p ps4_build out_pkg
+          cp -r "$SAMPLE"/. ps4_build/
+          cd ps4_build
+
+          if [ -n "$ASSETS_URL" ]; then
+            echo "Downloading optional assets..."
+            mkdir -p assets
+            curl -fL "$ASSETS_URL" -o extra_assets.zip
+            unzip -q -o extra_assets.zip -d assets
+            rm -f extra_assets.zip
+          fi
+
+          # Customize Title ID / Name if build.sh / Makefile exists
+          if [ -f Makefile ]; then
+            make clean || true
+            make
+          elif [ -f build.sh ]; then
+            chmod +x build.sh
+            ./build.sh
+          fi
+
+          echo "Built files:"
+          find . -maxdepth 3 \( -name "*.pkg" -o -name "eboot.bin" -o -name "param.sfo" \) -exec ls -lh {} \;
+
+          find . -maxdepth 3 -name "*.pkg" -exec cp {} ../out_pkg/ \;
+          find . -maxdepth 3 -name "eboot.bin" -exec cp {} ../out_pkg/ \;
+          find . -maxdepth 3 -name "param.sfo" -exec cp {} ../out_pkg/ \;
+
+          if [ "$(find ../out_pkg -type f | wc -l)" -eq 0 ]; then
+            echo "No .pkg or eboot.bin produced. Check Makefile output above."
+            exit 1
+          fi
+
+          cat << INFO > ../out_pkg/BUILD_INFO.txt
+          Title: $TITLE_NAME
+          Title ID: $TITLE_ID
+          Toolchain: OpenOrbis PS4 Toolchain v0.5.4
+          INFO
+
+      - name: Upload PS4 FPKG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps4_homebrew_fpkg
+          path: out_pkg/
+          retention-days: 14
